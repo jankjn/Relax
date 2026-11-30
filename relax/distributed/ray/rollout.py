@@ -1308,7 +1308,11 @@ class RolloutManager(ReloadableMixin):
         except Exception as e:
             logger.warning(f"Failed to load data source: {e}")
 
-    async def offload(self):
+    @traced(
+        "relax.rollout.offload",
+        parent_headers="trace_headers",
+    )
+    async def offload(self, *, trace_headers: dict[str, str] | None = None):
         self._offload_local()
 
     def _offload_local(self):
