@@ -1654,7 +1654,7 @@ class AgenticSessionShard:
         except BaseException as error:
             failure = ("session_prepare_failed", "infra", f"{type(error).__name__}: {error}")
             for session in tuple(group.sessions):
-                session.trace.record_failure(failure)
+                session.trace.record_failure(failure, replace=True)
                 if session.observation is not None:
                     session.observation.failure = failure
             await self.drop_group(group_id)
@@ -3353,12 +3353,10 @@ class AgenticSessionShard:
                     reason="backend session close was not confirmed",
                 )
         if cleanup_error is not None:
+            failure = ("session_cleanup_failed", "infra", f"{type(cleanup_error).__name__}: {cleanup_error}")
+            session.trace.record_failure(failure, replace=True)
             if session.observation is not None:
-                session.observation.failure = (
-                    "session_cleanup_failed",
-                    "infra",
-                    f"{type(cleanup_error).__name__}: {cleanup_error}",
-                )
+                session.observation.failure = failure
             if isinstance(outcome, SessionExportTransport):
                 self._trajectory_recorder.record_export_failure(
                     outcome.exports,
@@ -3392,12 +3390,15 @@ class AgenticSessionShard:
                 category=failure[1],
                 reason=failure[2],
             )
+
+            session.trace.finish(
+                success=False,
+                error=outcome,
+                observation=session.observation,
+            )
         else:
             self._observe_session(session, "rollout", "completed", is_terminal=True)
-        session.trace.finish(
-            error=outcome if isinstance(outcome, BaseException) else None,
-            observation=session.observation,
-        )
+            session.trace.finish(success=True, observation=session.observation)
         session.result_cell.publish(outcome)
         group.sessions.remove(session)
         self._notify_state_change(group)
