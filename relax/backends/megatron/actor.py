@@ -91,7 +91,7 @@ from relax.utils.opd.opd_utils import (
 from relax.utils.reloadable_process_group import destroy_process_groups, monkey_patch_torch_dist, reload_process_groups
 from relax.utils.replay import capture_hooks
 from relax.utils.rl_trace_hooks import trace_iteration, trace_log_probs
-from relax.utils.rl_tracing import enabled
+from relax.utils.rl_tracing import enabled, traced
 from relax.utils.rl_train_trace import set_megatron_process_attributes, training_rpc
 from relax.utils.rl_weights_trace import trace_weight_sync
 from relax.utils.rotate_ckpt import rotate_ckpt
@@ -826,6 +826,7 @@ class MegatronTrainRayActor(TrainRayActor):
         self.weights_backuper.backup("actor", on_device=getattr(self, "_weights_backup_on_device", False))
 
     @timer
+    @traced("relax.actor.offload")
     def sleep(self) -> None:
         assert self.args.offload_train
         self._flush_resident_sft_parameters()
@@ -862,6 +863,7 @@ class MegatronTrainRayActor(TrainRayActor):
         print_memory("after offload model")
 
     @timer
+    @traced("relax.actor.onload")
     def wake_up(self) -> None:
         assert self.args.offload_train
         print_memory("before wake_up model")
