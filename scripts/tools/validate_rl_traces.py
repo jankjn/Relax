@@ -176,7 +176,7 @@ def validate(root: Path, min_train_steps: int = 0) -> dict:
                 if not 0 <= rank < size or scope != "operation" or attrs["rl.step.id"] != parent[1]["rl.step.id"]:
                     raise ValueError("Invalid training rank identity")
                 rank_children.setdefault(parent_key, {})[rank] = size
-            elif scope == "rank_local" or (name == "rl.weight.sync" and span.get("parentSpanId")):
+            elif scope == "rank_local":
                 if (
                     parent is None
                     or parent[0]["name"] not in ("rl.actor.train_rank", "rl.critic.train_rank")
@@ -185,6 +185,14 @@ def validate(root: Path, min_train_steps: int = 0) -> dict:
                     or processes[(trace_id, span_id)] != processes[parent_key]
                 ):
                     raise ValueError("Rank-local stage belongs to the wrong worker or parent")
+            elif name == "rl.weight.sync" and span.get("parentSpanId"):
+                if (
+                    parent is None
+                    or parent[0]["name"] not in ("rl.actor.train_rank", "rl.critic.train_rank", "rl.weight.sync")
+                    or processes[(trace_id, span_id)] != processes[parent_key]
+                    or attrs.get("rl.step.id") != parent[1].get("rl.step.id")
+                ):
+                    raise ValueError("Weight sync belongs to the wrong worker or parent")
             elif name in ("rl.actor.publish_weights", "rl.rollout.load_weights") and span.get("parentSpanId"):
                 if parent is None or parent[0]["name"] != "rl.weight.sync":
                     raise ValueError("Incorrect weight sync parent")

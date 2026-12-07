@@ -91,9 +91,8 @@ from relax.utils.opd.opd_utils import (
 from relax.utils.reloadable_process_group import destroy_process_groups, monkey_patch_torch_dist, reload_process_groups
 from relax.utils.replay import capture_hooks
 from relax.utils.rl_trace_hooks import trace_iteration, trace_log_probs
-from relax.utils.rl_tracing import enabled, traced
+from relax.utils.rl_tracing import enabled, stages, traced
 from relax.utils.rl_train_trace import set_megatron_process_attributes, training_rpc
-from relax.utils.rl_weights_trace import trace_weight_sync
 from relax.utils.rotate_ckpt import rotate_ckpt
 from relax.utils.s3_model_loader import prepare_model_maybe_update_args
 from relax.utils.score_centering import SCORE_CENTERING_TRAIN_FIELDS
@@ -3089,7 +3088,7 @@ class MegatronTrainRayActor(TrainRayActor):
             self.weights_backuper.backup("old_actor")
 
     @timer
-    @trace_weight_sync
+    @traced(stages.weight_sync)
     def update_weights(self) -> None:
         if self.args.debug_train_only or self.args.debug_rollout_only:
             return
@@ -3349,7 +3348,7 @@ class MegatronTrainRayActor(TrainRayActor):
         dist.barrier(group=get_gloo_group())
 
     @timer
-    @trace_weight_sync
+    @traced(partial(stages.weight_sync, collapse_same_name=True))
     def update_weights_fully_async(self, rollout_id, rollout_only=False, actor_fwd_only=False) -> None:
         """Fully async version of update_weights, which will be called by actor
         train engine after it train update.

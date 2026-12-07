@@ -1420,69 +1420,74 @@ def test_dispatch_preserves_async_refs_errors_and_backend_arguments(run, monkeyp
 
 
 @pytest.mark.parametrize("delegated", [False, True], ids=["direct", "hybrid-delegation"])
-def test_rank_weight_sync_preserves_publication_and_independent_startup(run, monkeypatch, delegated):
-    import torch.distributed as dist
-
+@pytest.mark.parametrize("collapse", [False, True], ids=["nested", "collapsed"])
+def test_rank_weight_sync_preserves_publication_and_independent_startup(run, delegated, collapse):
     from relax.utils import rl_train_trace as train
-    from relax.utils import rl_weights_trace as weights
     from scripts.tools.validate_rl_traces import validate
 
     args, root = run
-    monkeypatch.setitem(sys.modules, "relax.utils.distributed_utils", SimpleNamespace(get_gloo_group=lambda: object()))
-    rank = 0
-    monkeypatch.setattr(dist, "get_rank", lambda group: rank)
+    operation = (
+        partial(tracing.stages.weight_sync, collapse_same_name=True) if collapse else tracing.stages.weight_sync
+    )
+    trace_sync = tracing.traced(operation)
 
-    @weights.trace_weight_call
+    @tracing.traced(tracing.stages.actor_publish_weights)
     def publish(worker):
-        weights.begin_weights(worker)
-        weights.weights_delivered(worker)
+        assert tracing.current_stage().name == "rl.actor.publish_weights"
+        return worker._rank
 
-    @weights.trace_weight_sync
+    @trace_sync
     def update_weights_fully_async(worker, rollout_id, rollout_only=False):
-        publish(worker)
+        return publish(worker)
 
-    @weights.trace_weight_sync
+    @trace_sync
     def sync(worker):
+        span = tracing.current_stage()
         if delegated:
-            update_weights_fully_async(worker, 0, rollout_only=True)
+            result = update_weights_fully_async(worker, 0, rollout_only=True)
         else:
-            publish(worker)
+            result = publish(worker)
+        assert tracing.current_stage() is span
+        assert span.span.is_recording()
+        return result
 
     @train.training_rpc
     @hooks.trace_iteration
     def execute(worker, rollout_id):
-        sync(worker)
+        return sync(worker)
 
-    worker = SimpleNamespace(
-        args=args,
-        role="actor",
-        _rank=0,
-        _world_size=2,
-        weight_version=4,
-        rollout_engines=[SimpleNamespace(_actor_id=b"target")],
-    )
+    worker = SimpleNamespace(args=args, role="actor", _rank=0, _world_size=2)
     tracing.set_process_attribute("rl.parallel.global.rank", worker._rank)
     tracing.set_process_attribute("rl.parallel.global.world_size", worker._world_size)
-    sync(worker)
+    assert sync(worker) == 0
     with tracing.stage(args, "rl.actor.train_step", step=1) as dispatch:
         for rank in range(2):
             worker._rank = rank
             tracing.set_process_attribute("rl.parallel.global.rank", rank)
-            execute(worker, 1, trace_headers=dispatch.headers())
+            assert execute(worker, 1, trace_headers=dispatch.headers()) == rank
     workers = {attrs(s)["rl.parallel.global.rank"]: s for s in spans(root, "rl.actor.train_rank")}
-    standalone, first, second = spans(root, "rl.weight.sync")
-    assert all(attrs(s)["rl.level"] == "1" for s in (standalone, first, second))
+    syncs = spans(root, "rl.weight.sync")
+    sync_by_id = {record["spanId"]: record for record in syncs}
+    outer = [record for record in syncs if record.get("parentSpanId") not in sync_by_id]
+    inner = [record for record in syncs if record.get("parentSpanId") in sync_by_id]
+    assert len(outer) == 3
+    assert len(inner) == (3 if delegated and not collapse else 0)
+    for record in inner:
+        assert record["traceId"] == sync_by_id[record["parentSpanId"]]["traceId"]
+    standalone, first, second = outer
+    assert all(attrs(s)["rl.level"] == "1" for s in outer)
     assert not standalone.get("parentSpanId")
     assert first["parentSpanId"] == workers["0"]["spanId"]
     assert second["parentSpanId"] == workers["1"]["spanId"]
     deliveries = spans(root, "rl.actor.publish_weights")
-    assert len(deliveries) == 2
-    assert not spans(root, "rl.rollout.load_weights")
-    for stage, delivery in zip((standalone, first), deliveries, strict=True):
+    assert len(deliveries) == 3
+    for span, delivery in zip(outer, deliveries, strict=True):
+        if inner:
+            span = next(record for record in inner if record["parentSpanId"] == span["spanId"])
         assert attrs(delivery)["rl.level"] == "1"
-        assert stage["spanId"] == delivery["parentSpanId"]
-        assert stage["traceId"] == delivery["traceId"]
-        assert attrs(delivery)["rl.weight.transfer.id"]
+        assert span["spanId"] == delivery["parentSpanId"]
+        assert span["traceId"] == delivery["traceId"]
+        assert int(delivery["endTimeUnixNano"]) <= int(span["endTimeUnixNano"])
     tracing.flush()
     validate(root)
 
