@@ -3,9 +3,7 @@
 """Public Relax tracing interfaces backed by the private RL Lens provider."""
 
 from ._runtime import (
-    Stage,
     current_headers,
-    current_stage,
     enabled,
     flush,
     get_runtime_envs,
@@ -26,23 +24,26 @@ from ._runtime import (
 
 
 __all__ = [
-    "Stage",
+    # Run initialization and worker configuration.
     "enabled",
     "initialize_run",
-    "record_job_setup",
-    "get_runtime_envs",
     "run_id",
+    "get_runtime_envs",
+    "record_job_setup",
+    # Span creation through context managers and decorators.
     "stage",
     "stages",
     "traced",
-    "current_stage",
-    "current_headers",
-    "flush",
-    "inference_headers",
+    # Step context and propagation across RPC and inference requests.
     "iteration_context",
     "trace_iteration",
-    "process_group",
-    "process_role",
-    "set_process_attribute",
+    "current_headers",
+    "inference_headers",
+    # Process identity and shared span attributes.
     "set_process_role",
+    "process_role",
+    "process_group",
+    "set_process_attribute",
+    # Export completed spans before shutdown.
+    "flush",
 ]
