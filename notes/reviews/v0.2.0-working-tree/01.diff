@@ -1,0 +1,12 @@
+diff --git a/relax/utils/env.py b/relax/utils/env.py
+index 25344f96..87249a32 100644
+--- a/relax/utils/env.py
++++ b/relax/utils/env.py
+@@ -278,6 +278,7 @@ class Envs(metaclass=_EnvsMeta):
+ 
+     # ------------- Telemetry / Log -------------
+     RELAX_TELEMETRY_HOOK = EnvProperty("RELAX_TELEMETRY_HOOK", str, None)
++    RELAX_OTEL_ENABLED = EnvProperty("RELAX_OTEL_ENABLED", bool, False)
+     LOG_LEVEL = EnvProperty("LOG_LEVEL", str, "INFO")
+     # Ray's own knob; it accepts "1" and "legacy", so it stays a string rather
+     # than a bool to avoid rejecting a value Ray itself considers valid.

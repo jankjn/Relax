@@ -22,6 +22,7 @@ from relax.utils.tracing import _runtime as tracing
 @pytest.fixture(autouse=True)
 def process_environment(monkeypatch, tmp_path):
     monkeypatch.delenv("RUN_NAME", raising=False)
+    monkeypatch.delenv("RELAX_OTEL_ENABLED", raising=False)
     for name in list(os.environ):
         if name.startswith(("RL_LENS_", "OTEL_")):
             monkeypatch.delenv(name)
@@ -71,6 +72,24 @@ def test_initialize_run_sets_configuration_without_initializing_provider(tmp_pat
     previous = config.run_id
     tracing.initialize_run(args)
     assert TraceConfig.from_env().run_id != previous
+
+
+@pytest.mark.parametrize(
+    ("relax_enabled", "sdk_enabled", "expected"),
+    [("true", "false", True), ("false", "true", True), ("false", "false", False), (None, None, False)],
+)
+def test_initialize_run_bridges_relax_enabled(monkeypatch, relax_enabled, sdk_enabled, expected):
+    if relax_enabled is not None:
+        monkeypatch.setenv("RELAX_OTEL_ENABLED", relax_enabled)
+    if sdk_enabled is not None:
+        monkeypatch.setenv("RL_LENS_ENABLED", sdk_enabled)
+
+    tracing.initialize_run(Namespace())
+
+    assert tracing.enabled() is expected
+    assert os.environ["RL_LENS_ENABLED"] == str(expected).lower()
+    assert get_runtime_envs()["RL_LENS_ENABLED"] == str(expected).lower()
+    assert sdk_tracing._TRACER_PROVIDER is None
 
 
 def test_initialize_run_prefers_run_name(monkeypatch):

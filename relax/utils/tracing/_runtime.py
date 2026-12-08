@@ -34,6 +34,7 @@ from rl_lens import set_process_role as set_process_role
 from rl_lens import traced as traced
 from rl_lens.tracing import inference_headers as sdk_inference_headers
 
+from relax.utils.env import Envs
 from relax.utils.logging_utils import get_logger
 
 
@@ -61,6 +62,8 @@ def enabled() -> bool:
 
 def initialize_run(args: Namespace) -> None:
     """Use the launch name or the Agentic timestamp/random ID format."""
+    if Envs.RELAX_OTEL_ENABLED:
+        os.environ["RL_LENS_ENABLED"] = "true"
     run_id = os.environ.get("RUN_NAME") or f"{time.strftime('run_%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:12]}"
     file_dir = os.environ.get("OTEL_EXPORTER_FILE_DIR")
     args.rl_trace_dir = str(
