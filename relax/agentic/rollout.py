@@ -51,10 +51,9 @@ from relax.utils.agentic_obs import agentic_obs_enabled
 from relax.utils.logging_utils import get_logger
 from relax.utils.metrics.metric_utils import finalize_rollout_explicit_metric_values
 from relax.utils.profile_utils import start_sglang_profile, stop_sglang_profile
-from relax.utils.rl_decorators import trace_filter_function
-from relax.utils.rl_trace_hooks import trace_iteration
-from relax.utils.rl_tracing import enabled as rl_tracing_enabled
-from relax.utils.rl_tracing import iteration_context
+from relax.utils.tracing import enabled as rl_tracing_enabled
+from relax.utils.tracing import iteration_context, trace_iteration
+from relax.utils.tracing.decorators import trace_filter_function
 from relax.utils.training.eval_config import EvalDatasetConfig
 from relax.utils.training.train_dump_utils import save_debug_rollout_data
 from relax.utils.types import Sample

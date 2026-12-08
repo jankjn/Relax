@@ -20,7 +20,7 @@ from relax.utils.device import get_ray_accelerator_name
 from relax.utils.env import KERNEL_CACHE_ENV_NAMES, Envs, validate_env
 from relax.utils.logging_utils import get_logger
 from relax.utils.misc import load_function
-from relax.utils.rl_decorators import trace_transfer
+from relax.utils.tracing.decorators import trace_transfer
 from relax.utils.types import Sample
 
 
@@ -490,7 +490,7 @@ def post_process_env(args, env):
     if "env_vars" not in env or not isinstance(env["env_vars"], dict):
         env["env_vars"] = {}
 
-    from relax.utils.rl_tracing import get_runtime_envs
+    from relax.utils.tracing import get_runtime_envs
 
     env["env_vars"].update(get_runtime_envs())
 

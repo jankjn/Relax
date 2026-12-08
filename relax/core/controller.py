@@ -33,7 +33,6 @@ from relax.distributed.checkpoint_service.coordinator.service import create_dcs_
 from relax.distributed.coordination import PeerStepBarrier, RolloutOffloadBarrier
 from relax.engine.sft.bootstrap import resolve_sft_algo_key, resolve_sft_num_rollout, validate_sft_resource
 from relax.utils import device as device_utils
-from relax.utils import rl_service_trace as lifecycle
 from relax.utils.async_utils import run, shutdown_async_loop
 from relax.utils.data.identity_window_sampler import IdentityWindowSampler
 from relax.utils.env import Envs
@@ -47,7 +46,6 @@ from relax.utils.opd.opd_utils import (
     set_managed_opd_teacher_on_actor_service,
     shutdown_managed_opd_teacher,
 )
-from relax.utils.rl_tracing import record_job_setup
 from relax.utils.s3_model_loader import (
     cleanup_s3_model_weights_from_shm,
     is_s3_uri,
@@ -71,6 +69,8 @@ from relax.utils.tq.lifecycle import (
     uses_mooncake,
     verify_cluster_attach,
 )
+from relax.utils.tracing import record_job_setup
+from relax.utils.tracing import service as lifecycle
 from relax.utils.training.ppo_utils import validate_ppo_config
 from relax.utils.utils import compute_dp_size, recovery_load_path
 

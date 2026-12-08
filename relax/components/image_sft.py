@@ -12,8 +12,8 @@ from tensordict import TensorDict
 from relax.components.base import Base
 from relax.engine.sft.image import ImageBatchSampler
 from relax.engine.sft.runtime import sft_partition_id, sft_partition_prefix
-from relax.utils.rl_service_trace import trace_replica_init
 from relax.utils.tq.lifecycle import attach_tq_client
+from relax.utils.tracing.service import trace_replica_init
 
 
 @serve.deployment

@@ -14,7 +14,7 @@ from unittest.mock import Mock
 import pytest
 
 from relax.components.background_loop import BackgroundLoopRunner
-from relax.utils import rl_service_trace as lifecycle
+from relax.utils.tracing import service as lifecycle
 
 
 ROOT = Path(__file__).resolve().parents[3]

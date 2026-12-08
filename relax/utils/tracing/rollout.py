@@ -1,13 +1,11 @@
 # Copyright (c) 2026 Relax Authors. All Rights Reserved.
 
-"""Batch operations and their actual member calls or confirmed results."""
+"""Ordinary rollout task and sample lifecycle adapters."""
 
 from __future__ import annotations
 
 import asyncio
-import inspect
 import time
-import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -15,66 +13,26 @@ from functools import wraps
 from typing import Any, Callable
 
 from relax.utils.agentic_obs.writers import best_effort
-from relax.utils.rl_sample_trace import admit_sample
-from relax.utils.rl_tracing import (
-    current_stage,
-    enabled,
-    inference_context,
-    iteration_context,
-    stages,
-)
+
+from ._rollout_sample import _admit_sample, discard_samples
+from ._runtime import current_stage, enabled, inference_context
+from ._sample_data import _iter_samples
 
 
-_GENERATION_BATCH: ContextVar[GenerationBatch | None] = ContextVar("rl_generation_batch", default=None)
+__all__ = [
+    "generation_batch",
+    "track_generation_task",
+    "seal_generation_batch",
+    "trace_generation_window",
+    "trace_generation",
+    "discard_samples",
+]
 
 
-def trace_iteration(function: Callable) -> Callable:
-    signature = inspect.signature(function)
-
-    @wraps(function)
-    def call(*args: Any, **kwargs: Any) -> Any:
-        iteration = signature.bind_partial(*args, **kwargs).arguments.get("rollout_id")
-        with iteration_context(iteration):
-            return function(*args, **kwargs)
-
-    @wraps(function)
-    async def async_call(*args: Any, **kwargs: Any) -> Any:
-        iteration = signature.bind_partial(*args, **kwargs).arguments.get("rollout_id")
-        with iteration_context(iteration):
-            return await function(*args, **kwargs)
-
-    return async_call if inspect.iscoroutinefunction(function) else call
+_GENERATION_BATCH: ContextVar[_GenerationBatch | None] = ContextVar("rl_generation_batch", default=None)
 
 
-def export_id(sample: Any) -> str:
-    value = getattr(sample, "sample_export_id", -1)
-    if value is not None and value >= 0:
-        return str(value)
-    # Custom generators may export multiple rows with the same sample.index.
-    if not isinstance(sample.metadata, dict):
-        sample.metadata = {}
-    return sample.metadata.setdefault("_rl_export_id", uuid.uuid4().hex)
-
-
-def _iter_samples(value: Any) -> Iterator[Any]:
-    if isinstance(value, (list, tuple)):
-        for item in value:
-            yield from _iter_samples(item)
-    else:
-        yield value
-
-
-@best_effort
-def _publish_source(samples: list[Any], observation: Any) -> None:
-    carrier = observation.context()
-    if carrier is not None:
-        for sample in samples:
-            if not isinstance(sample.metadata, dict):
-                sample.metadata = {}
-            sample.metadata["_rl_source"] = carrier
-
-
-class GenerationBatch:
+class _GenerationBatch:
     """Observe admitted tasks without waiting for their reward/transfer
     tails."""
 
@@ -106,7 +64,7 @@ class GenerationBatch:
             self.owners[identity] = task
         for identity in identities:
             if identity not in self.sample_observations:
-                self.sample_observations[identity] = admit_sample(
+                self.sample_observations[identity] = _admit_sample(
                     self.args, self.members[identity], self.observation, evaluation=self.evaluation
                 )
 
@@ -144,7 +102,7 @@ class GenerationBatch:
 
 @contextmanager
 def generation_batch(args: Any, *, evaluation: bool = False) -> Iterator[None]:
-    batch = GenerationBatch(args, evaluation) if enabled(args) else None
+    batch = _GenerationBatch(args, evaluation) if enabled(args) else None
     token = _GENERATION_BATCH.set(batch)
     try:
         yield
@@ -198,7 +156,7 @@ def trace_generation(function: Callable) -> Callable:
                 raise
             finally:
                 batch.finish(sample, results, error)
-        detail = admit_sample(args, sample, current_stage(), evaluation=kwargs.get("evaluation", False))
+        detail = _admit_sample(args, sample, current_stage(), evaluation=kwargs.get("evaluation", False))
         results, error = [], None
         try:
             with inference_context(detail.span if detail is not None else None):
@@ -213,37 +171,3 @@ def trace_generation(function: Callable) -> Callable:
                 detail.finish(sample, results, error, end_time=time.time_ns())
 
     return call
-
-
-def callable_name(function: Any) -> str:
-    function = getattr(function, "func", function)
-    module = getattr(function, "__module__", type(function).__module__)
-    name = getattr(function, "__qualname__", type(function).__qualname__)
-    return f"{module}.{name}"
-
-
-def _main_rank() -> bool:
-    from relax.backends.megatron.initialize import is_megatron_main_rank
-
-    return is_megatron_main_rank()
-
-
-def trace_log_probs(*, prefix_arg: str) -> Callable[[Callable], Callable]:
-    def decorate(function: Callable) -> Callable:
-        signature = inspect.signature(function)
-
-        @wraps(function)
-        def call(*args: Any, **kwargs: Any) -> Any:
-            if not enabled():
-                return function(*args, **kwargs)
-            bound = signature.bind_partial(*args, **kwargs)
-            bound.apply_defaults()
-            role = {"ref_": "reference", "teacher_": "teacher"}.get(bound.arguments.get(prefix_arg), "actor")
-            from relax.utils.rl_train_trace import _native_parent
-
-            with stages.log_probs(role) as span, _native_parent(span):
-                return function(*args, **kwargs)
-
-        return call
-
-    return decorate

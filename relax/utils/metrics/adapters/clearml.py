@@ -6,7 +6,7 @@ from pathlib import Path
 from relax.utils.env import Envs, is_env_set
 from relax.utils.logging_utils import get_logger
 from relax.utils.misc import SingletonMeta
-from relax.utils.rl_tracing import stage
+from relax.utils.tracing import stage
 
 
 logger = get_logger(__name__)

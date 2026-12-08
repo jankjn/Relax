@@ -16,7 +16,7 @@ from types import ModuleType, SimpleNamespace
 import pytest
 import torch
 
-from relax.utils.rl_train_trace import trace_model_train
+from relax.utils.tracing.train import trace_model_train
 
 
 _ROOT = Path(__file__).resolve().parents[4]

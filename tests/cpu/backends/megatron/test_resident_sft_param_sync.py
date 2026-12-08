@@ -22,7 +22,7 @@ from relax.engine.sft.runtime import (
     should_skip_sft_weight_management,
 )
 from relax.utils.env import Envs
-from relax.utils.rl_train_trace import trace_model_train
+from relax.utils.tracing.train import trace_model_train
 
 
 _ROOT = Path(__file__).resolve().parents[4]

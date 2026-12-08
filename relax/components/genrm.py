@@ -29,7 +29,7 @@ from relax.distributed.ray.placement_group import create_genrm_managers
 from relax.utils.data.processing_utils import load_tokenizer
 from relax.utils.env import Envs
 from relax.utils.logging_utils import get_logger
-from relax.utils.rl_service_trace import trace_replica_init
+from relax.utils.tracing.service import trace_replica_init
 
 
 app = FastAPI()

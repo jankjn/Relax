@@ -20,12 +20,12 @@ from unittest.mock import Mock
 
 import pytest
 
-from relax.utils import rl_service_trace as lifecycle
 from relax.utils.fault_events import recovery
 from relax.utils.fault_events.models import FaultContext, RecoveryEvidence, new_id
 from relax.utils.fault_events.recovery import GlobalStartup, expected_evidence, observe_recovery
 from relax.utils.fault_events.runtime import FaultEventRuntime
-from relax.utils.rl_tracing import initialize_run
+from relax.utils.tracing import initialize_run
+from relax.utils.tracing import service as lifecycle
 from scripts.tools.validate_rl_traces import attributes
 
 

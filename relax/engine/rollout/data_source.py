@@ -17,8 +17,8 @@ from relax.utils.data.processing_utils import load_processor, load_tokenizer
 from relax.utils.logging_utils import get_logger
 from relax.utils.misc import load_function
 from relax.utils.multimodal.config import MultimodalConfig
-from relax.utils.rl_tracing import enabled as rl_tracing_enabled
 from relax.utils.s3_model_loader import prepare_model_maybe_update_args
+from relax.utils.tracing import enabled as rl_tracing_enabled
 from relax.utils.types import Sample
 
 

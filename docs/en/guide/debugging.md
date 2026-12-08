@@ -167,7 +167,7 @@ Keep batch-related args (`--global-batch-size`, `--n-samples-per-prompt`, parall
 
 RL spans use the independent **RL Lens** package (`rl-lens`, Python import
 `rl_lens`). Relax declares `rl-lens[otel]==0.2.0b1` in `requirements.txt` and keeps
-its configuration/object adapters in `relax.utils.rl_tracing`. The SDK sources,
+its configuration/object adapters in `relax.utils.tracing`. The SDK sources,
 tests and semantic conventions live in the separate `rl-lens` repository;
 Relax does not bundle a copy.
 
@@ -189,7 +189,7 @@ python -c 'import rl_lens; from importlib.metadata import version; print(version
 
 RL tracing is disabled by default. Before submitting training, set `RL_LENS_ENABLED=true` to enable it. The driver uses `RUN_NAME` as `rl.run.id` when set; otherwise it generates a timestamp and random suffix for each launch. In-process Controller recovery keeps the current run ID. The default exporter is OTLP; use `OTEL_EXPORTER_OTLP_*` to configure its endpoint and authentication.
 
-For local file output, set `RL_LENS_EXPORTER=file`; use `both` to also export through OTLP. Files are written under `<system temporary directory>/rl-lens-traces/<run_id>/`. Set `OTEL_EXPORTER_FILE_DIR` before submission to choose another output root. Each process exports asynchronously to its own OTLP JSONL file, with one trace export request per line. Call `relax.utils.rl_tracing.flush()` before reading files from a running process. Use a shared, persistent filesystem to collect all workers' output from one machine, or collect each worker's node-local files separately. File-only export requires no Collector endpoint. Set `RL_LENS_ENABLED=false` or `OTEL_SDK_DISABLED=true` to disable recording.
+For local file output, set `RL_LENS_EXPORTER=file`; use `both` to also export through OTLP. Files are written under `<system temporary directory>/rl-lens-traces/<run_id>/`. Set `OTEL_EXPORTER_FILE_DIR` before submission to choose another output root. Each process exports asynchronously to its own OTLP JSONL file, with one trace export request per line. Call `relax.utils.tracing.flush()` before reading files from a running process. Use a shared, persistent filesystem to collect all workers' output from one machine, or collect each worker's node-local files separately. File-only export requires no Collector endpoint. Set `RL_LENS_ENABLED=false` or `OTEL_SDK_DISABLED=true` to disable recording.
 
 Find role deployments such as `start actor` under `start services` and Controller recoveries under `rl.service.restart`. Each recovery has its own trace, grouped by `rl.run.id`. The driver records the triggering role, local or global scope, and deployment outcomes. A global recovery ends when the Controller has been rebuilt. In each role process, `init <role>_service` is written when the constructor returns or raises, recording its duration and outcome. Group by role and `rl.service.deployment.id` to see repeated constructor attempts within a deployment, then inspect host and PID to identify the process.
 
@@ -205,7 +205,7 @@ PYTHONPATH=. python scripts/tools/collect_otlp_traces.py \
 
 `OTLP_LISTEN` is the receiver bind `host:port`; `SGLANG_TRACE_ENDPOINT` is the corresponding address reachable by inference nodes. The receiver appends one OTLP JSONL line per exported batch. Wait for training requests and SGLang export to finish before stopping it. Join RL and backend files by trace/span/parent IDs. RL business attributes can be resolved through the parent chain; they are not automatically copied to SGLang spans.
 
-`rl.agent.run` is a Relax Session span. External Agent applications and tools do not automatically create their own OTel spans or join this parent chain. Custom rollouts that use their own HTTP client can merge outgoing headers with `relax.utils.rl_tracing.inference_headers` inside the actual generation call; requests bypassing the built-in paths require explicit integration.
+`rl.agent.run` is a Relax Session span. External Agent applications and tools do not automatically create their own OTel spans or join this parent chain. Custom rollouts that use their own HTTP client can merge outgoing headers with `relax.utils.tracing.inference_headers` inside the actual generation call; requests bypassing the built-in paths require explicit integration.
 
 The example in `examples/otel_tracing/agent.py` starts an `agent.invoke` span under the incoming `rl.agent.run`. Each model request starts an `llm.call` and injects its context into the callback. The two-turn math task only calls the model. When extending the example, execute a synchronous or asynchronous tool with `await call_tool(name, function, *args, **kwargs)`. Its `tool.call` covers execution through return or failure. The example exports application spans to `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, which the Agentic smoke script sets to the SGLang receiver.
 

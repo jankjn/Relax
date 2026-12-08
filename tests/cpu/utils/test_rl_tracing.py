@@ -17,10 +17,12 @@ import pytest
 from rl_lens import RLTracer, current_stage, iteration_context
 from rl_lens import tracing as sdk_tracing
 
-from relax.utils import rl_advantage_trace as advantage_trace
-from relax.utils import rl_decorators as decorators
-from relax.utils import rl_trace_hooks as hooks
-from relax.utils import rl_tracing as tracing
+from relax.utils.tracing import _runtime as tracing
+from relax.utils.tracing import _sample_data
+from relax.utils.tracing import advantage as advantage_trace
+from relax.utils.tracing import decorators as decorators
+from relax.utils.tracing import rollout as hooks
+from relax.utils.tracing import train as train_trace
 
 
 @pytest.fixture
@@ -55,7 +57,7 @@ def run_train(monkeypatch):
     """Call the real decorator through model.train's six-argument interface."""
 
     def invoke(args, rollout_id, body, *, role="actor"):
-        from relax.utils.rl_train_trace import trace_model_train
+        from relax.utils.tracing.train import trace_model_train
 
         @trace_model_train(step_arg="rollout_id", model_arg="model")
         def entry(rollout_id, model, optimizer, opt_param_scheduler, data_iterator, num_microbatches):
@@ -131,7 +133,7 @@ def test_otlp_roots_links_resources_and_full_inline_data(run, monkeypatch):
 
 
 def test_stage_level_is_explicit_and_does_not_inherit_from_parent(run):
-    from relax.utils import rl_service_trace as lifecycle
+    from relax.utils.tracing import service as lifecycle
 
     args, root = run
     with tracing.stage(args, "level_one", level=1, attributes={"custom": "kept"}) as parent:
@@ -229,11 +231,11 @@ def test_concurrent_reward_iteration_contexts(run):
         await asyncio.sleep(0)
         return 0.0
 
-    @hooks.trace_iteration
+    @tracing.trace_iteration
     async def eval_rollout(args, rollout_id):
         return await reward(args, sample())
 
-    @hooks.trace_iteration
+    @tracing.trace_iteration
     async def generate_rollout_async(args, rollout_id):
         return await reward(args, sample())
 
@@ -430,7 +432,7 @@ def test_batched_reward_suppresses_nested_spans_and_preserves_sources(run):
         return await asyncio.gather(*(reward(args, value) for value in samples))
 
     with tracing.stage(args, "rl.rollout.generate", attributes={"rl.purpose": "evaluation"}) as generation:
-        hooks._publish_source(values, generation)
+        _sample_data._publish_source(values, generation)
         sources = [dict(value.metadata["_rl_source"]) for value in values]
         assert asyncio.run(batch(args, samples=values)) == [0.0, 1.0]
     records = spans(root)
@@ -651,7 +653,7 @@ def test_transfer_backfill_keeps_source_step_and_export_ids(run):
     assert attrs(record)["rl.step.id"] == "4"
     assert attrs(record)["rl.transfer.target.step_id"] == "3"
     assert not spans(root, "rl.data.transfer.sample")
-    assert artifact(record, "rl.transfer.data") == {"export_ids": [hooks.export_id(member)]}
+    assert artifact(record, "rl.transfer.data") == {"export_ids": [_sample_data._export_id(member)]}
 
 
 @pytest.mark.parametrize("error", [TimeoutError("no ACK"), asyncio.CancelledError()])
@@ -692,7 +694,7 @@ def test_transfer_explicit_bindings_preserve_signature_defaults_and_result(run, 
     assert len(records) == int(enabled)
     if enabled:
         assert attrs(records[0])["rl.transfer.target"] == "train_3"
-        assert artifact(records[0], "rl.transfer.data") == {"export_ids": [hooks.export_id(values[0][0])]}
+        assert artifact(records[0], "rl.transfer.data") == {"export_ids": [_sample_data._export_id(values[0][0])]}
 
 
 @pytest.mark.parametrize("samples_arg,partition_arg", [("missing", "destination"), ("rows", "kwargs")])
@@ -724,7 +726,7 @@ def test_storage_failure_does_not_break_business(run, monkeypatch):
 
 def test_two_processes_have_separate_files_and_same_run(run):
     args, root = run
-    code = "from relax.utils.rl_tracing import stage\nwith stage(None, 'rl.actor.train', step=2): pass"
+    code = "from relax.utils.tracing import stage\nwith stage(None, 'rl.actor.train', step=2): pass"
     for _ in range(2):
         subprocess.run([sys.executable, "-c", code], env=os.environ.copy(), check=True)
     assert len(list(root.glob("*.jsonl"))) == 2
@@ -740,7 +742,7 @@ def test_restart_has_new_run_identity(run):
 
 def test_agent_trace_preserves_branches_attempts_and_cross_step_identity(run):
     from relax.agentic.pipeline import SessionSpec
-    from relax.utils.rl_agent_trace import SessionTrace
+    from relax.utils.tracing.agentic import SessionTrace
 
     args, root = run
     args.agent_command = "python agent.py"
@@ -881,7 +883,7 @@ def test_agent_trace_preserves_branches_attempts_and_cross_step_identity(run):
 
 @pytest.mark.parametrize("fails", [False, True])
 def test_trace_model_train_preserves_calls_outside_training_rpc(run, monkeypatch, fails):
-    from relax.utils import rl_train_trace as train
+    from relax.utils.tracing import train as train
 
     _, root = run
     arguments = (3, object(), object(), object(), object(), object())
@@ -915,7 +917,7 @@ def test_trace_model_train_preserves_calls_outside_training_rpc(run, monkeypatch
 def test_trace_model_train_extracts_configured_parameters(run, monkeypatch, call_style):
     import inspect
 
-    from relax.utils import rl_train_trace as train
+    from relax.utils.tracing import train as train
 
     args, root = run
     model = [SimpleNamespace(role="critic")]
@@ -949,7 +951,7 @@ def test_trace_model_train_extracts_configured_parameters(run, monkeypatch, call
 
 
 def test_megatron_process_topology_reaches_rank_phase_and_direct_spans(run, monkeypatch, run_train):
-    from relax.utils import rl_train_trace as train
+    from relax.utils.tracing import train as train
 
     args, root = run
     args.advantage_estimator = "grpo"
@@ -976,7 +978,7 @@ def test_megatron_process_topology_reaches_rank_phase_and_direct_spans(run, monk
         pass
     train.set_megatron_process_attributes(5, 32)
 
-    @hooks.trace_log_probs(prefix_arg="store_prefix")
+    @train_trace.trace_log_probs(prefix_arg="store_prefix")
     def forward(owner, data_iterator, num_microbatches, store_prefix=""):
         return None
 
@@ -1021,7 +1023,7 @@ def test_megatron_process_topology_reaches_rank_phase_and_direct_spans(run, monk
 def test_actor_train_records_update_membership_from_cpu_identities(run, monkeypatch, identity_kind, run_train):
     import torch
 
-    from relax.utils import rl_train_trace as train
+    from relax.utils.tracing import train as train
     from scripts.tools.validate_rl_traces import validate
 
     args, root = run
@@ -1095,7 +1097,7 @@ def test_actor_train_records_update_membership_from_cpu_identities(run, monkeypa
 
 @pytest.mark.parametrize("fails", [False, True])
 def test_critic_train_records_only_timing(run, monkeypatch, fails, run_train):
-    from relax.utils import rl_train_trace as train
+    from relax.utils.tracing import train as train
 
     args, root = run
     failure = RuntimeError("critic failed")
@@ -1133,7 +1135,7 @@ def test_critic_train_records_only_timing(run, monkeypatch, fails, run_train):
 def test_actor_train_preserves_update_when_identity_capture_fails(run, monkeypatch, run_train):
     import torch
 
-    from relax.utils import rl_train_trace as train
+    from relax.utils.tracing import train as train
 
     args, root = run
     args.advantage_estimator = "grpo"
@@ -1169,7 +1171,7 @@ def test_actor_train_preserves_update_when_identity_capture_fails(run, monkeypat
 
 
 def test_checkpoint_failure_preserves_finished_training_without_changing_exception(run, monkeypatch, run_train):
-    from relax.utils import rl_train_trace as train
+    from relax.utils.tracing import train as train
 
     args, root = run
     args.advantage_estimator = "grpo"
@@ -1292,7 +1294,7 @@ def test_bad_custom_scorer_shape_does_not_replace_business_return(run):
     (batch,) = spans(root, "rl.reward.score")
     assert attrs(batch)["relax.reward.result_length_conflict"] is True
     rows = artifact(batch, "rl.reward.results")
-    assert [row["export_id"] for row in rows] == [hooks.export_id(item) for item in samples]
+    assert [row["export_id"] for row in rows] == [_sample_data._export_id(item) for item in samples]
     assert rows[0]["status"] == "valid" and rows[0]["score"] == 1.0
     assert rows[1]["status"] == "invalid" and rows[1]["reason"]
     assert "value" not in rows[1] and "score" not in rows[1]
@@ -1328,7 +1330,7 @@ def test_batch_reward_keeps_other_results_when_score_is_missing(run):
     assert asyncio.run(reward(args, samples)) is rewards
     (record,) = spans(root, "rl.reward.score")
     rows = artifact(record, "rl.reward.results")
-    assert [row["export_id"] for row in rows] == [hooks.export_id(item) for item in samples]
+    assert [row["export_id"] for row in rows] == [_sample_data._export_id(item) for item in samples]
     assert [row.get("value") for row in rows] == rewards
     assert [rows[0]["score"], rows[4]["score"]] == [1.0, 0.0]
     assert all("score" not in row for row in rows[1:4])
@@ -1337,7 +1339,7 @@ def test_batch_reward_keeps_other_results_when_score_is_missing(run):
 
 
 def test_discarded_partial_sample_preserves_known_response(run):
-    from relax.utils.rl_sample_trace import discard_samples
+    from relax.utils.tracing.rollout import discard_samples
 
     args, root = run
     value = sample()
@@ -1707,7 +1709,7 @@ def test_critic_component_traces_only_awaited_training(run, monkeypatch, outcome
 @pytest.mark.parametrize("delegated", [False, True], ids=["direct", "hybrid-delegation"])
 @pytest.mark.parametrize("collapse", [False, True], ids=["nested", "collapsed"])
 def test_rank_weight_sync_preserves_publication_and_independent_startup(run, delegated, collapse):
-    from relax.utils import rl_train_trace as train
+    from relax.utils.tracing import train as train
     from scripts.tools.validate_rl_traces import validate
 
     args, root = run
@@ -1737,7 +1739,7 @@ def test_rank_weight_sync_preserves_publication_and_independent_startup(run, del
         return result
 
     @train.trace_train_rank
-    @hooks.trace_iteration
+    @tracing.trace_iteration
     def execute(worker, rollout_id):
         return sync(worker)
 
@@ -1895,7 +1897,7 @@ def test_megatron_advantage_ends_after_results_without_waiting_for_rpc(megatron_
 
     import torch
 
-    from relax.utils import rl_train_trace as train
+    from relax.utils.tracing import train as train
 
     args, root, loss, data = megatron_advantage
     pending = Future()
@@ -1976,8 +1978,8 @@ def test_deferred_advantage_results_drain_before_process_exporter_shutdown(run):
             """
 import time
 from concurrent.futures import Future
-from relax.utils import rl_advantage_trace as advantage_trace
-from relax.utils.rl_tracing import stages
+from relax.utils.tracing import advantage as advantage_trace
+from relax.utils.tracing import stages
 
 # The reader may exist before the OTel provider is initialized.
 reader = advantage_trace._get_advantage_reader()
@@ -2000,7 +2002,7 @@ advantage_trace.record_megatron_advantage_results(span, None, {})
 
 
 def test_async_training_starts_at_train_call_not_rpc_entry(run, monkeypatch, run_train):
-    from relax.utils import rl_train_trace as train
+    from relax.utils.tracing import train as train
 
     args, root = run
     args.advantage_estimator = "grpo"
@@ -2157,7 +2159,7 @@ def test_framework_rollout_owns_multiple_submissions(run, evaluation):
     answers = {attrs(item)["rl.sample.id"]: attrs(item)["rl.prompt.id"] for item in details}
     assert len(answers) == 4
     assert all(list(answers.values()).count(prompt_id) == 2 for prompt_id in prompt_ids)
-    expected_rewards = {hooks.export_id(value): float(value.response in ("4", "6")) for value in values}
+    expected_rewards = {_sample_data._export_id(value): float(value.response in ("4", "6")) for value in values}
     for score in scores:
         (row,) = artifact(score, "rl.reward.results")
         assert row["value"] == row["score"] == expected_rewards[row["export_id"]]
@@ -2331,7 +2333,7 @@ def test_megatron_log_probs_records_each_executing_rank(run, monkeypatch, store_
     )
     monkeypatch.setitem(sys.modules, "megatron.core", SimpleNamespace(mpu=mpu))
 
-    @hooks.trace_log_probs(prefix_arg="prefix")
+    @train_trace.trace_log_probs(prefix_arg="prefix")
     def megatron_forward(owner, data_iterator, num_microbatches, prefix=""):
         assert prefix == store_prefix
         return True
@@ -2459,7 +2461,7 @@ def test_agent_callback_preserves_its_call_or_falls_back_to_its_session(run):
 
     from relax.agentic.pipeline import SessionSpec
     from relax.engine.rollout.base_types import call_rollout_fn
-    from relax.utils.rl_agent_trace import SessionTrace
+    from relax.utils.tracing.agentic import SessionTrace
 
     args, root = run
     args.use_agentic_rollout = True
@@ -2534,7 +2536,7 @@ def test_agent_callback_preserves_its_call_or_falls_back_to_its_session(run):
 @pytest.mark.parametrize("batch_parent", [False, True])
 def test_prefetched_agent_keeps_first_parent_when_consumed_later(run, batch_parent):
     from relax.agentic.pipeline import SessionSpec
-    from relax.utils.rl_agent_trace import SessionTrace
+    from relax.utils.tracing.agentic import SessionTrace
     from scripts.tools.validate_rl_traces import validate
 
     args, root = run
@@ -2572,7 +2574,7 @@ def test_prefetched_agent_keeps_first_parent_when_consumed_later(run, batch_pare
 def test_role_startup_across_threads_and_replacement_processes(run):
     from concurrent.futures import ThreadPoolExecutor
 
-    from relax.utils import rl_service_trace as lifecycle
+    from relax.utils.tracing import service as lifecycle
 
     args, root = run
     args.resource = {"actor": (1, 4), "rollout": (1, 4)}
@@ -2594,8 +2596,8 @@ def test_role_startup_across_threads_and_replacement_processes(run):
     program = """
 import json, os, sys
 from argparse import Namespace
-from relax.utils.rl_service_trace import trace_replica_init
-from relax.utils.rl_tracing import stage
+from relax.utils.tracing.service import trace_replica_init
+from relax.utils.tracing import stage
 
 class Replica:
     @trace_replica_init
@@ -2647,7 +2649,7 @@ def test_native_megatron_step_inherits_rank_local_training_window(run, monkeypat
     from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
     from relax.backends.megatron import telemetry
-    from relax.utils import rl_train_trace as train
+    from relax.utils.tracing import train as train
 
     args, root = run
     args.advantage_estimator = "grpo"
@@ -2669,7 +2671,7 @@ def test_native_megatron_step_inherits_rank_local_training_window(run, monkeypat
     monkeypatch.setattr(telemetry, "flush", lambda: None)
     previous = trace.get_current_span()
 
-    @hooks.trace_log_probs(prefix_arg="store_prefix")
+    @train_trace.trace_log_probs(prefix_arg="store_prefix")
     def forward(owner, data_iterator, num_microbatches, store_prefix=""):
         with tracer.start_as_current_span("megatron.microbatch.forward"):
             pass

@@ -42,7 +42,6 @@ from relax.utils.agentic_obs.records import utc_now
 from relax.utils.http_utils import get, init_http_client, is_expected_sglang_499, post, router_worker_base_urls
 from relax.utils.logging_utils import get_logger
 from relax.utils.multimodal.config import MultimodalConfig
-from relax.utils.rl_tracing import current_headers, inference_headers
 from relax.utils.s3_model_loader import prepare_model_maybe_update_args
 from relax.utils.score_centering import (
     configure_score_centering_request,
@@ -50,6 +49,7 @@ from relax.utils.score_centering import (
     resolve_score_centering_vocab_size,
     score_centering_enabled,
 )
+from relax.utils.tracing import current_headers, inference_headers
 from relax.utils.types import Sample
 
 

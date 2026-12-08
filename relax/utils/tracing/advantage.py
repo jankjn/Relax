@@ -13,7 +13,7 @@ from functools import partial
 from typing import TYPE_CHECKING, Any
 
 from relax.utils.agentic_obs.writers import BoundedWorker, best_effort
-from relax.utils.rl_trace_hooks import export_id
+from relax.utils.tracing._sample_data import _export_id
 
 
 if TYPE_CHECKING:
@@ -23,12 +23,19 @@ if TYPE_CHECKING:
     from torch import Tensor
 
     from relax.agentic.pipeline import GroupExport
-    from relax.utils.rl_tracing import Stage
+    from relax.utils.tracing._runtime import Stage
     from relax.utils.types import RolloutBatch
 
 
 _READER: BoundedWorker | None = None
 _DEFERRED_READER_PID: int | None = None
+
+
+__all__ = [
+    "record_megatron_advantage_results",
+    "record_cpu_advantage_results",
+    "record_custom_advantage_results",
+]
 
 
 @best_effort
@@ -74,7 +81,7 @@ def record_custom_advantage_results(span: Stage, group: GroupExport, accepted: b
         return
     rows = []
     for sample in group.samples:
-        row = {"export_id": export_id(sample), "keep": accepted}
+        row = {"export_id": _export_id(sample), "keep": accepted}
         index = getattr(sample, "index", None)
         if index is not None:
             row["sample_index"] = index

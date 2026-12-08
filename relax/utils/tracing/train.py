@@ -16,11 +16,22 @@ from typing import Any, Callable, Iterator, TypeVar, cast
 
 from relax.utils.agentic_obs.writers import best_effort
 from relax.utils.logging_utils import get_logger
-from relax.utils.rl_tracing import Stage, enabled, model_name, set_process_attribute, stages
+from relax.utils.tracing._runtime import Stage, enabled, model_name, set_process_attribute, stages
 
 
 _F = TypeVar("_F", bound=Callable[..., Any])
 logger = get_logger(__name__)
+
+
+__all__ = [
+    "set_megatron_process_attributes",
+    "trace_log_probs",
+    "trace_train_rank",
+    "trace_model_train",
+    "record_update",
+    "record_samples",
+    "record_optimizer_result",
+]
 
 
 @best_effort
@@ -46,6 +57,25 @@ def set_megatron_process_attributes(rank: int, world_size: int) -> None:
     }
     for key, value in attributes.items():
         set_process_attribute(key, value)
+
+
+def trace_log_probs(*, prefix_arg: str) -> Callable[[Callable], Callable]:
+    def decorate(function: Callable) -> Callable:
+        signature = inspect.signature(function)
+
+        @wraps(function)
+        def call(*args: Any, **kwargs: Any) -> Any:
+            if not enabled():
+                return function(*args, **kwargs)
+            bound = signature.bind_partial(*args, **kwargs)
+            bound.apply_defaults()
+            role = {"ref_": "reference", "teacher_": "teacher"}.get(bound.arguments.get(prefix_arg), "actor")
+            with stages.log_probs(role) as span, _native_parent(span):
+                return function(*args, **kwargs)
+
+        return call
+
+    return decorate
 
 
 def _native_parent(operation: Stage) -> AbstractContextManager:

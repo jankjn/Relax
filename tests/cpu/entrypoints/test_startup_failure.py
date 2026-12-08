@@ -20,8 +20,8 @@ from unittest.mock import AsyncMock, Mock
 import pytest
 import yaml
 
-from relax.utils import rl_service_trace as lifecycle
 from relax.utils.agentic_obs.run_hooks import RunRecorder
+from relax.utils.tracing import service as lifecycle
 
 
 ROOT = Path(__file__).resolve().parents[3]

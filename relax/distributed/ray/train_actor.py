@@ -19,7 +19,7 @@ from relax.utils.env import Envs
 from relax.utils.logging_utils import get_logger
 from relax.utils.memory_utils import clear_memory, print_memory
 from relax.utils.memory_utils import set_role as set_memory_role
-from relax.utils.rl_tracing import set_process_role
+from relax.utils.tracing import set_process_role
 
 
 logger = get_logger(__name__)

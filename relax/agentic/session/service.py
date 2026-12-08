@@ -77,8 +77,8 @@ from relax.utils.agentic_obs.records import utc_now
 from relax.utils.agentic_obs.writers import best_effort
 from relax.utils.http_utils import is_router_no_available_workers
 from relax.utils.logging_utils import get_logger
-from relax.utils.rl_agent_trace import SessionTrace
-from relax.utils.rl_tracing import set_process_role
+from relax.utils.tracing import set_process_role
+from relax.utils.tracing.agentic import SessionTrace
 from relax.utils.types import get_spec_token_counts
 
 

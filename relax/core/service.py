@@ -16,10 +16,10 @@ from relax.distributed.ray.placement_group import (
     _require_node_group_markers,
     create_placement_group,
 )
-from relax.utils import rl_service_trace as lifecycle
 from relax.utils.fault_events.models import RecoveryEvidence
 from relax.utils.fault_events.recovery import observe_recovery
 from relax.utils.logging_utils import get_logger
+from relax.utils.tracing import service as lifecycle
 from relax.utils.utils import get_serve_url, recovery_load_path
 
 

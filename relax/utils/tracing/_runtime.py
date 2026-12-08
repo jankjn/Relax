@@ -8,33 +8,30 @@ standalone SDK, which never imports Relax.
 
 from __future__ import annotations
 
+import inspect
 import os
 import tempfile
 import time
 import uuid
 from argparse import Namespace
 from contextlib import contextmanager
+from functools import wraps
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Callable, Iterator
 
-from rl_lens import (
-    RLTracer,
-    Stage,
-    TraceConfig,
-    current_headers,
-    current_stage,
-    flush,
-    get_runtime_envs,
-    inference_context,
-    iteration_attributes,
-    iteration_context,
-    process_group,
-    process_role,
-    set_process_attribute,
-    set_process_role,
-    traced,
-)
+from rl_lens import RLTracer, Stage, TraceConfig, iteration_context
+from rl_lens import current_headers as current_headers
+from rl_lens import current_stage as current_stage
+from rl_lens import flush as flush
+from rl_lens import get_runtime_envs as get_runtime_envs
+from rl_lens import inference_context as inference_context
 from rl_lens import initialize_run as sdk_initialize_run
+from rl_lens import iteration_attributes as iteration_attributes
+from rl_lens import process_group as process_group
+from rl_lens import process_role as process_role
+from rl_lens import set_process_attribute as set_process_attribute
+from rl_lens import set_process_role as set_process_role
+from rl_lens import traced as traced
 from rl_lens.tracing import inference_headers as sdk_inference_headers
 
 from relax.utils.logging_utils import get_logger
@@ -55,31 +52,6 @@ _JOB_CONFIG_FIELDS = (
     "n_samples_per_prompt",
     "num_rollout",
 )
-
-# These names remain public aliases to the SDK's single process-local state.
-__all__ = [
-    "Stage",
-    "enabled",
-    "initialize_run",
-    "record_job_setup",
-    "get_runtime_envs",
-    "run_id",
-    "model_name",
-    "stage",
-    "stages",
-    "traced",
-    "current_stage",
-    "current_headers",
-    "flush",
-    "inference_context",
-    "inference_headers",
-    "iteration_attributes",
-    "iteration_context",
-    "process_group",
-    "process_role",
-    "set_process_attribute",
-    "set_process_role",
-]
 
 
 def enabled(args: Namespace | None = None) -> bool:
@@ -138,3 +110,21 @@ def inference_headers(headers: dict[str, str] | None = None) -> dict[str, str] |
     if not enabled():
         return headers
     return sdk_inference_headers(headers)
+
+
+def trace_iteration(function: Callable) -> Callable:
+    signature = inspect.signature(function)
+
+    @wraps(function)
+    def call(*args: Any, **kwargs: Any) -> Any:
+        iteration = signature.bind_partial(*args, **kwargs).arguments.get("rollout_id")
+        with iteration_context(iteration):
+            return function(*args, **kwargs)
+
+    @wraps(function)
+    async def async_call(*args: Any, **kwargs: Any) -> Any:
+        iteration = signature.bind_partial(*args, **kwargs).arguments.get("rollout_id")
+        with iteration_context(iteration):
+            return await function(*args, **kwargs)
+
+    return async_call if inspect.iscoroutinefunction(function) else call

@@ -18,7 +18,7 @@ import torch
 
 from relax.backends.megatron.telemetry import span
 from relax.utils.agentic_obs.train_hooks import record_optimizer_result
-from relax.utils.rl_train_trace import record_optimizer_result as record_rl_optimizer_result
+from relax.utils.tracing.train import record_optimizer_result as record_rl_optimizer_result
 from relax.utils.training.nonfinite_grad import configure_nonfinite_guard, install_nonfinite_guard
 
 

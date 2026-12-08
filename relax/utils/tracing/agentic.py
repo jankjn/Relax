@@ -12,13 +12,18 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from relax.utils.agentic_obs.writers import best_effort
-from relax.utils.rl_tracing import Stage, enabled, inference_context, iteration_attributes, model_name, stages
+from relax.utils.tracing._runtime import Stage, enabled, inference_context, iteration_attributes, model_name, stages
 
 
 if TYPE_CHECKING:
     from relax.agentic.observability import SessionObservation
     from relax.agentic.pipeline import SessionSpec
     from relax.agentic.session.service import ResidentGroup
+
+
+__all__ = [
+    "SessionTrace",
+]
 
 
 def _timestamps(value: Any) -> Any:

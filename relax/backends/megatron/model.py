@@ -50,10 +50,10 @@ from relax.utils.megatron_peft_utils import is_lora_enabled
 from relax.utils.memory_utils import available_memory, clear_memory, collect_manual_gc, log_step_peak_memory
 from relax.utils.opd.opd_utils import consume_opd_train_data
 from relax.utils.replay import capture_hooks
-from relax.utils.rl_train_trace import record_optimizer_result as record_rl_optimizer_result
-from relax.utils.rl_train_trace import trace_model_train
 from relax.utils.straggler import note_microbatch_tokens, straggler_timers
 from relax.utils.timer import timer
+from relax.utils.tracing.train import record_optimizer_result as record_rl_optimizer_result
+from relax.utils.tracing.train import trace_model_train
 from relax.utils.training.nonfinite_grad import (
     NonFiniteGradientNormError,
     configure_nonfinite_guard,
@@ -1946,7 +1946,7 @@ def train(
         step_data_iterator = [data_iterator[step_id]] if use_step_iterators else data_iterator
         step_num_microbatches = num_microbatches[step_id]
         from relax.utils.agentic_obs.train_hooks import observe_train_step
-        from relax.utils.rl_train_trace import record_update as record_rl_update
+        from relax.utils.tracing.train import record_update as record_rl_update
 
         # Cover all micro-batches, the optimizer, and post-step parameter gather.
         with log_step_peak_memory(rollout_id, rollout_id * num_steps_per_rollout + step_id, memory_ranks, memory_role):

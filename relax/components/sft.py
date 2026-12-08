@@ -62,9 +62,9 @@ from relax.utils.env import Envs
 from relax.utils.logging_utils import get_logger
 from relax.utils.misc import load_function
 from relax.utils.multimodal.config import MultimodalConfig
-from relax.utils.rl_service_trace import trace_replica_init
 from relax.utils.s3_model_loader import prepare_model_maybe_update_args
 from relax.utils.tq.lifecycle import attach_tq_client, detach_tq_client
+from relax.utils.tracing.service import trace_replica_init
 from relax.utils.training.eval_config import build_named_prompt_data_configs
 from relax.utils.utils import dict_to_tensordict
 

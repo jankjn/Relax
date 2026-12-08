@@ -57,13 +57,13 @@ from relax.utils.metrics.rollout_metrics import (
 )
 from relax.utils.misc import load_function
 from relax.utils.reload_utils import ReloadableMixin
-from relax.utils.rl_tracing import set_process_role, stages, traced
 from relax.utils.s3_model_loader import (
     build_runai_streamer_env_for_load,
     prepare_model_maybe_update_args,
 )
 from relax.utils.scale_utils import PrecheckProbeCategory, ScaleOutFailure, ScaleOutFailureCategory
 from relax.utils.tq.lifecycle import attach_tq_client, detach_tq_client
+from relax.utils.tracing import set_process_role, stages, traced
 from relax.utils.tracking_utils import init_tracking
 from relax.utils.training.train_dump_utils import (
     save_debug_rollout_data,
@@ -1272,7 +1272,7 @@ class RolloutManager(ReloadableMixin):
 
     @ray.method(concurrency_group="lora_publication")
     def dispose(self):
-        from relax.utils.rl_sample_trace import discard_samples
+        from relax.utils.tracing.rollout import discard_samples
 
         try:
             # Signal every monitor before bounded joins so a stalled health

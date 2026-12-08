@@ -16,7 +16,7 @@ from relax.utils import device as device_utils
 from relax.utils.distributed_utils import get_gloo_group, init_process_group
 from relax.utils.http_utils import _wrap_ipv6
 from relax.utils.logging_utils import get_logger
-from relax.utils.rl_tracing import stages, traced
+from relax.utils.tracing import stages, traced
 
 from ..weight_conversion import convert_to_hf
 from .common import all_gather_param, named_params_and_buffers

@@ -633,8 +633,8 @@ def rollout_module(monkeypatch):
 
 def test_resident_task_keeps_call_context_across_steps_and_failure(tmp_path, rollout_module, monkeypatch, otel_trace):
     from relax.engine.filters.base_types import call_dynamic_filter
-    from relax.utils.rl_decorators import trace_filter_function
-    from relax.utils.rl_tracing import flush, initialize_run, stages
+    from relax.utils.tracing import flush, initialize_run, stages
+    from relax.utils.tracing.decorators import trace_filter_function
     from scripts.tools.validate_rl_traces import attributes
 
     args = _obs_args(tmp_path, use_agentic_rollout=True, dynamic_sampling_filter_path="custom.filter")
@@ -982,7 +982,7 @@ def test_partial_step_close_keeps_resident_tail(tmp_path, rollout_module):
 @pytest.mark.parametrize("rollout_mode", ["train", "eval"])
 def test_shard_export_preserves_rollout_identity(tmp_path, rollout_module, rollout_mode):
     from relax.agentic.session.service import AgenticSessionShard
-    from relax.utils.rl_agent_trace import SessionTrace
+    from relax.utils.tracing.agentic import SessionTrace
 
     args = _obs_args(tmp_path)
     forest, _ = _two_turn_forest()
@@ -1897,7 +1897,7 @@ def _session_observation_fixture(tmp_path):
     from relax.agentic.observability import SessionObservation
     from relax.agentic.pipeline import SessionSpec
     from relax.agentic.session import service
-    from relax.utils.rl_agent_trace import SessionTrace
+    from relax.utils.tracing.agentic import SessionTrace
 
     shard = object.__new__(service.AgenticSessionShard.__ray_metadata__.modified_class)
     shard.args = _obs_args(
@@ -1936,7 +1936,7 @@ def test_session_lifecycle_exports_one_otel_agent_span(
     tmp_path, rollout_module, otel_trace, outcome, with_observation
 ):
     from relax.agentic.runner import AgentExecutionError
-    from relax.utils.rl_tracing import flush, initialize_run
+    from relax.utils.tracing import flush, initialize_run
 
     async def scenario():
         shard, session = _session_observation_fixture(tmp_path)
@@ -2884,7 +2884,7 @@ def test_backend_timing_omits_missing_invalid_and_unrelated_fields():
 @pytest.mark.parametrize("startup_failure", [False, True])
 def test_real_shard_group_exports_sample_spans_without_rollout(tmp_path, rollout_module, otel_trace, startup_failure):
     from relax.agentic.pipeline import SessionSpec
-    from relax.utils.rl_tracing import flush, initialize_run
+    from relax.utils.tracing import flush, initialize_run
 
     async def scenario():
         shard, _ = _session_observation_fixture(tmp_path)

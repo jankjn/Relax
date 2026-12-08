@@ -16,10 +16,10 @@ from relax.utils.opd.opd_utils import (
     apply_opd_to_advantages,
     consume_opd_advantage_data,
 )
-from relax.utils.rl_advantage_trace import record_cpu_advantage_results
-from relax.utils.rl_service_trace import trace_replica_init
-from relax.utils.rl_tracing import enabled, stages
 from relax.utils.tq.lifecycle import attach_tq_client
+from relax.utils.tracing import enabled, stages
+from relax.utils.tracing.advantage import record_cpu_advantage_results
+from relax.utils.tracing.service import trace_replica_init
 from relax.utils.training.ppo_utils import compute_approx_kl
 
 

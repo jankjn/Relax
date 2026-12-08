@@ -90,14 +90,13 @@ from relax.utils.opd.opd_utils import (
 )
 from relax.utils.reloadable_process_group import destroy_process_groups, monkey_patch_torch_dist, reload_process_groups
 from relax.utils.replay import capture_hooks
-from relax.utils.rl_trace_hooks import trace_iteration, trace_log_probs
-from relax.utils.rl_tracing import enabled, stages, traced
-from relax.utils.rl_train_trace import set_megatron_process_attributes, trace_train_rank
 from relax.utils.rotate_ckpt import rotate_ckpt
 from relax.utils.s3_model_loader import prepare_model_maybe_update_args
 from relax.utils.score_centering import SCORE_CENTERING_TRAIN_FIELDS
 from relax.utils.timer import Timer, inverse_timer, timer, with_defer
 from relax.utils.tq.lifecycle import attach_tq_client, detach_tq_client
+from relax.utils.tracing import enabled, stages, trace_iteration, traced
+from relax.utils.tracing.train import set_megatron_process_attributes, trace_log_probs, trace_train_rank
 from relax.utils.tracking_utils import init_tracking
 from relax.utils.training import train_dump_utils
 from relax.utils.training.data_fields import build_data_fields

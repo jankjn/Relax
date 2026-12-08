@@ -10,9 +10,16 @@ from types import SimpleNamespace
 
 import pytest
 
-from relax.utils import rl_train_trace as train
-from relax.utils.rl_trace_hooks import trace_iteration, trace_log_probs
-from relax.utils.rl_tracing import initialize_run, run_id, set_process_attribute, set_process_role, stages
+from relax.utils.tracing import (
+    initialize_run,
+    run_id,
+    set_process_attribute,
+    set_process_role,
+    stages,
+    trace_iteration,
+)
+from relax.utils.tracing import train as train
+from relax.utils.tracing.train import trace_log_probs
 from scripts.tools.validate_rl_traces import attributes, validate
 
 

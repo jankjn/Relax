@@ -49,7 +49,7 @@ from relax.utils.megatron_peft_utils import (
     is_lora_enabled,
     is_lora_merge_mode,
 )
-from relax.utils.rl_tracing import stages, traced
+from relax.utils.tracing import stages, traced
 
 
 logging.getLogger("httpx").setLevel(logging.WARNING)

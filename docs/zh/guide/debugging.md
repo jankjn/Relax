@@ -167,7 +167,7 @@ batch 相关参数（`--global-batch-size`、`--n-samples-per-prompt`、并行�
 
 RL span 使用独立的 **RL Lens** 包（发行名 `rl-lens`，Python 导入名
 `rl_lens`）。Relax 在 `requirements.txt` 中声明 `rl-lens[otel]==0.2.0b1`，
-只在 `relax.utils.rl_tracing` 中保留配置和对象适配层。SDK 源码、测试和语义约定
+只在 `relax.utils.tracing` 中保留配置和对象适配层。SDK 源码、测试和语义约定
 由独立的 `rl-lens` 仓库维护，Relax 不再打包 SDK 副本。
 
 首次发布到 PyPI 前，先从 SDK 仓库安装，再安装 Relax。两个仓库同级放置时：
@@ -187,7 +187,7 @@ python -c 'import rl_lens; from importlib.metadata import version; print(version
 
 RL tracing 默认关闭。提交训练前设置 `RL_LENS_ENABLED=true` 可开启采集。设置 `RUN_NAME` 时，driver 将其作为 `rl.run.id`；没有设置时，每次启动都根据时间戳和随机后缀生成 run ID。同一 driver 内的 Controller 恢复沿用当前 run ID。默认使用 OTLP 导出，通过 `OTEL_EXPORTER_OTLP_*` 配置地址和认证。
 
-需要输出本地文件时，设置 `RL_LENS_EXPORTER=file`；设置为 `both` 可同时通过 OTLP 导出。文件默认位于 `<系统临时目录>/rl-lens-traces/<run_id>/`，提交任务前设置 `OTEL_EXPORTER_FILE_DIR` 可更改输出根目录。每个进程异步写入独立的 OTLP JSONL 文件，每行是一次 trace 导出请求。读取仍在运行的进程所写文件前，调用 `relax.utils.rl_tracing.flush()` 排空导出队列。若需要在一台机器上收集所有 worker 的输出，请使用共享持久化目录；使用节点本地磁盘时，需要分别收集各 worker 的文件。仅输出文件时不需要 Collector 地址。设置 `RL_LENS_ENABLED=false` 或 `OTEL_SDK_DISABLED=true` 可关闭采集。
+需要输出本地文件时，设置 `RL_LENS_EXPORTER=file`；设置为 `both` 可同时通过 OTLP 导出。文件默认位于 `<系统临时目录>/rl-lens-traces/<run_id>/`，提交任务前设置 `OTEL_EXPORTER_FILE_DIR` 可更改输出根目录。每个进程异步写入独立的 OTLP JSONL 文件，每行是一次 trace 导出请求。读取仍在运行的进程所写文件前，调用 `relax.utils.tracing.flush()` 排空导出队列。若需要在一台机器上收集所有 worker 的输出，请使用共享持久化目录；使用节点本地磁盘时，需要分别收集各 worker 的文件。仅输出文件时不需要 Collector 地址。设置 `RL_LENS_ENABLED=false` 或 `OTEL_SDK_DISABLED=true` 可关闭采集。
 
 展开 `start services` 查看各角色的部署调用，例如 `start actor`，展开 `rl.service.restart` 查看触发角色、局部或全局恢复以及实际重新部署的角色。每次恢复有独立 trace，可用 `rl.run.id` 查询。全局恢复计时到 Controller 重建完成。副本构造返回或抛错时写入 `init <role>_service`，记录本次构造耗时和结果。按角色和 `rl.service.deployment.id` 查询同一部署中的多次构造，再按 Resource 中的主机和 PID 定位进程。
 
@@ -203,7 +203,7 @@ PYTHONPATH=. python scripts/tools/collect_otlp_traces.py \
 
 `OTLP_LISTEN` 为本机绑定的 `host:port`，`SGLANG_TRACE_ENDPOINT` 为推理节点可访问的对应地址。接收器每收到一批数据就追加一行 OTLP JSONL，关闭前等待训练请求完成及 SGLang 导出。合并分析 RL 与后端文件时，按 trace/span/parent ID 还原调用树；RL 业务属性可沿父链查询，不会自动复制到 SGLang span。
 
-`rl.agent.run` 是 Relax 的 Session span。外部 Agent 应用及工具不会自动产生自己的 OTel spans，也不会自动接入这个父链。自定义 rollout 如果自行使用 HTTP 客户端，可在真实生成调用内用 `relax.utils.rl_tracing.inference_headers` 合并出站 headers；绕过内置入口的请求需要自行接入。
+`rl.agent.run` 是 Relax 的 Session span。外部 Agent 应用及工具不会自动产生自己的 OTel spans，也不会自动接入这个父链。自定义 rollout 如果自行使用 HTTP 客户端，可在真实生成调用内用 `relax.utils.tracing.inference_headers` 合并出站 headers；绕过内置入口的请求需要自行接入。
 
 示例 `examples/otel_tracing/agent.py` 在进入 Session 时创建 `agent.invoke`，父节点是 Relax 传入的 `rl.agent.run`。每次模型请求创建一个 `llm.call`，并将它的上下文注入回调。两轮解题默认只调用模型。扩展示例时，用 `await call_tool(工具名, 函数, *args, **kwargs)` 执行同步或异步工具，`tool.call` 会覆盖从调用到返回或抛错的时间。示例使用 `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` 导出应用 spans，Agentic smoke 脚本会将它设为 SGLang 使用的接收器。
 

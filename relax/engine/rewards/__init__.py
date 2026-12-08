@@ -11,7 +11,7 @@ import ray
 from relax.core.node_group_affinity import with_control_plane_affinity
 from relax.utils.logging_utils import get_logger
 from relax.utils.misc import load_function
-from relax.utils.rl_decorators import trace_reward
+from relax.utils.tracing.decorators import trace_reward
 from relax.utils.types import Sample
 
 from .async_eval import collect_eval_rewards, defer_eval_reward, eval_reward_deferral_enabled

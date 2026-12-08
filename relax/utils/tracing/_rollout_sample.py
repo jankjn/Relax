@@ -11,13 +11,15 @@ from typing import Any
 
 from relax.utils.agentic_obs.source import sample_prompt_id
 from relax.utils.agentic_obs.writers import best_effort
-from relax.utils.rl_tracing import Stage, iteration_attributes, model_name, run_id, stages
+from relax.utils.tracing._runtime import Stage, iteration_attributes, model_name, run_id, stages
+
+from ._sample_data import _export_id, _publish_source
 
 
-_LIVE: dict[tuple[str, str], SampleTrace] = {}
+_LIVE: dict[tuple[str, str], _SampleTrace] = {}
 
 
-def sample_attributes(sample: Any) -> dict[str, Any]:
+def _sample_attributes(sample: Any) -> dict[str, Any]:
     attrs = {}
     metadata = getattr(sample, "metadata", None)
     if isinstance(metadata, dict) and metadata.get("_rl_sample_id"):
@@ -28,7 +30,7 @@ def sample_attributes(sample: Any) -> dict[str, Any]:
     return attrs
 
 
-class SampleTrace:
+class _SampleTrace:
     def __init__(self, args: Any, sample: Any, parent: Stage | None, *, evaluation: bool = False) -> None:
         if not isinstance(sample.metadata, dict):
             sample.metadata = {}
@@ -39,7 +41,7 @@ class SampleTrace:
             "rl.model.name": model_name(args),
             "rl.purpose": "evaluation" if evaluation else "training",
             **(parent.child_attributes() if parent is not None else {}),
-            **sample_attributes(sample),
+            **_sample_attributes(sample),
             "rl.prompt.id": self.prompt_id,
             "rl.sample.timing": "operation",
         }
@@ -69,8 +71,6 @@ class SampleTrace:
     def finish(
         self, source: Any, results: list[Any], error: BaseException | None, *, end_time: int | None = None
     ) -> None:
-        from relax.utils.rl_trace_hooks import _publish_source, export_id
-
         continuing = error is None and any(
             getattr(getattr(s, "status", None), "name", None) == "ABORTED" for s in results
         )
@@ -85,7 +85,7 @@ class SampleTrace:
         _publish_source(results, self.span)
         responses = [
             {
-                "export_id": export_id(s),
+                "export_id": _export_id(s),
                 "text": s.response,
                 "status": getattr(getattr(s, "status", None), "name", "unknown").lower(),
             }
@@ -112,7 +112,7 @@ class SampleTrace:
 
 
 @best_effort
-def admit_sample(args: Any, sample: Any, parent: Stage | None, *, evaluation: bool = False) -> SampleTrace | None:
+def _admit_sample(args: Any, sample: Any, parent: Stage | None, *, evaluation: bool = False) -> _SampleTrace | None:
     metadata = getattr(sample, "metadata", None)
     identity = metadata.get("_rl_sample_id") if isinstance(metadata, dict) else None
     key = (run_id(args), identity)
@@ -120,14 +120,14 @@ def admit_sample(args: Any, sample: Any, parent: Stage | None, *, evaluation: bo
         observation = _LIVE[key]
         observation.admit(parent)
         return observation
-    observation = SampleTrace(args, sample, parent, evaluation=evaluation)
+    observation = _SampleTrace(args, sample, parent, evaluation=evaluation)
     _LIVE[observation.key] = observation
     return observation
 
 
 @best_effort
 def discard_samples(args: Any, samples: list[Any] | None = None) -> None:
-    identities = None if samples is None else {sample_attributes(s).get("rl.sample.id") for s in samples}
+    identities = None if samples is None else {_sample_attributes(s).get("rl.sample.id") for s in samples}
     for key, observation in list(_LIVE.items()):
         if key[0] == run_id(args) and (identities is None or key[1] in identities):
             observation.span.freeze_end()

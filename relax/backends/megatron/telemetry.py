@@ -35,7 +35,7 @@ def initialize(args: Namespace) -> None:
     from megatron.training import global_vars
     from nemo.lens import NemoLensConfig, setup_telemetry
 
-    from relax.utils import rl_tracing
+    from relax.utils import tracing as rl_tracing
 
     config = NemoLensConfig.from_env(
         prefix="MEGATRON_OTEL", fallback_prefix="NEMO_LENS", span_group_cls=MegatronSpanGroup

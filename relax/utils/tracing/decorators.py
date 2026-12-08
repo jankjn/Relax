@@ -13,8 +13,8 @@ from typing import TYPE_CHECKING, Any, Callable, TypeVar, cast
 from relax.engine.filters.base_types import DynamicFilterOutput
 from relax.utils.agentic_obs.writers import best_effort
 from relax.utils.logging_utils import get_logger
-from relax.utils.rl_trace_hooks import _iter_samples, export_id
-from relax.utils.rl_tracing import Stage, enabled, stages
+from relax.utils.tracing._runtime import Stage, enabled, stages
+from relax.utils.tracing._sample_data import _export_id, _iter_samples
 
 
 if TYPE_CHECKING:
@@ -25,6 +25,13 @@ _FilterResult = TypeVar("_FilterResult")
 _F = TypeVar("_F", bound=Callable[..., Any])
 logger = get_logger(__name__)
 _REWARD_ACTIVE: ContextVar[bool] = ContextVar("rl_reward_active", default=False)
+
+
+__all__ = [
+    "trace_reward",
+    "trace_filter_function",
+    "trace_transfer",
+]
 
 
 def trace_reward(*, args_arg: str, sample_arg: str) -> Callable[[_F], _F]:
@@ -79,7 +86,7 @@ def _record_reward_results(
 
     rows = []
     for position, item in enumerate(_iter_samples(samples)):
-        row = {"export_id": export_id(item)}
+        row = {"export_id": _export_id(item)}
         index = getattr(item, "index", None)
         if index is not None:
             row["sample_index"] = index
@@ -149,7 +156,7 @@ def trace_transfer(*, samples_arg: str, partition_arg: str) -> Callable[[_F], _F
             partition = bound.arguments.get(partition_arg)
             if not batch_samples or partition is None:
                 return await function(*args, **kwargs)
-            data = {"export_ids": [export_id(sample) for sample in _iter_samples(batch_samples)]}
+            data = {"export_ids": [_export_id(sample) for sample in _iter_samples(batch_samples)]}
             with stages.data_transfer(
                 target=f"train_{partition}",
                 target_step_id=str(partition),
@@ -172,7 +179,7 @@ def _record_filter_results(span: Stage, samples: list[Sample], result: Any) -> N
     )
     rows = []
     for sample in _iter_samples(samples):
-        row = {"export_id": export_id(sample), "keep": keep, "reason": reason, "decision": "keep" if keep else "drop"}
+        row = {"export_id": _export_id(sample), "keep": keep, "reason": reason, "decision": "keep" if keep else "drop"}
         index = getattr(sample, "index", None)
         if index is not None:
             row["sample_index"] = index

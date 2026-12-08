@@ -2342,7 +2342,7 @@ async def test_concurrent_agentic_backend_requests_inherit_their_session_span(mo
     from rl_lens import tracing as sdk_tracing
 
     from relax.agentic.observability import SessionObservation, ShardTrajectoryRecorder
-    from relax.utils import rl_tracing as tracing
+    from relax.utils import tracing as tracing
 
     monkeypatch.setenv("RL_LENS_ENABLED", "true")
     monkeypatch.setenv("RL_LENS_EXPORTER", "file")

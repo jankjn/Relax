@@ -56,17 +56,6 @@ from relax.utils.opd.opd_multimodal import (
     validate_prompt_token_ids,
 )
 from relax.utils.profile_utils import start_sglang_profile, stop_sglang_profile
-from relax.utils.rl_decorators import trace_filter_function
-from relax.utils.rl_trace_hooks import (
-    generation_batch,
-    seal_generation_batch,
-    trace_generation,
-    trace_generation_window,
-    trace_iteration,
-    track_generation_task,
-)
-from relax.utils.rl_tracing import enabled as rl_tracing_enabled
-from relax.utils.rl_tracing import inference_headers
 from relax.utils.s3_model_loader import prepare_model_maybe_update_args
 from relax.utils.score_centering import (
     append_score_centering_candidates,
@@ -76,6 +65,16 @@ from relax.utils.score_centering import (
     score_centering_enabled,
 )
 from relax.utils.timer import Timer
+from relax.utils.tracing import enabled as rl_tracing_enabled
+from relax.utils.tracing import inference_headers, trace_iteration
+from relax.utils.tracing.decorators import trace_filter_function
+from relax.utils.tracing.rollout import (
+    generation_batch,
+    seal_generation_batch,
+    trace_generation,
+    trace_generation_window,
+    track_generation_task,
+)
 from relax.utils.training.eval_config import EvalDatasetConfig
 from relax.utils.training.train_dump_utils import save_debug_rollout_data
 from relax.utils.types import Sample
@@ -949,7 +948,7 @@ async def abort(args: Namespace, rollout_id: int) -> tuple[list[list[Sample]], l
         done, state.pendings = await asyncio.wait(state.pendings, return_when=asyncio.FIRST_COMPLETED)
 
         if not args.partial_rollout:
-            from relax.utils.rl_sample_trace import discard_samples
+            from relax.utils.tracing.rollout import discard_samples
 
             for task in done:
                 if not task.cancelled() and task.exception() is None:

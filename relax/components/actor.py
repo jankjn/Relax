@@ -21,9 +21,9 @@ from relax.engine.sft.runtime import (
 )
 from relax.utils.async_utils import run
 from relax.utils.opd.opd_utils import set_managed_opd_teacher_on_train_group
-from relax.utils.rl_service_trace import trace_replica_init
-from relax.utils.rl_tracing import stages
 from relax.utils.tq.lifecycle import attach_tq_client
+from relax.utils.tracing import stages
+from relax.utils.tracing.service import trace_replica_init
 from relax.utils.training.intervals import should_save_checkpoint
 
 

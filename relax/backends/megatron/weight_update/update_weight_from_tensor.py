@@ -28,7 +28,7 @@ from relax.utils.megatron_peft_utils import (
     is_lora_merge_mode,
 )
 from relax.utils.reloadable_process_group import retain_process_groups
-from relax.utils.rl_tracing import stages, traced
+from relax.utils.tracing import stages, traced
 
 from ..sglang import FlattenedTensorBucket, MultiprocessingSerializer
 from .expert_layout import DirectExpertLayout, direct_expert_chunk, expert_slice_chunk

@@ -526,7 +526,7 @@ async def test_eval_keeps_original_complete_prompt_groups(monkeypatch, group_rm,
 async def test_standard_generation_retry_preserves_parent_and_routing(monkeypatch, tmp_path):
     from rl_lens import tracing as sdk_tracing
 
-    from relax.utils import rl_tracing as tracing
+    from relax.utils import tracing as tracing
 
     monkeypatch.setenv("RL_LENS_ENABLED", "true")
     monkeypatch.setenv("RL_LENS_EXPORTER", "file")

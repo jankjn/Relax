@@ -16,7 +16,7 @@ import pytest
 from rl_lens import RLTracer, TraceConfig, get_runtime_envs
 from rl_lens import tracing as sdk_tracing
 
-from relax.utils import rl_tracing as tracing
+from relax.utils.tracing import _runtime as tracing
 
 
 @pytest.fixture(autouse=True)
@@ -212,8 +212,8 @@ def test_disabled_stage_preserves_business_exception(monkeypatch, enabled, sdk_d
 
 
 def test_generation_reward_hooks_preserve_sample_source(monkeypatch, tmp_path):
-    from relax.utils import rl_decorators as decorators
-    from relax.utils import rl_trace_hooks as hooks
+    from relax.utils.tracing import decorators as decorators
+    from relax.utils.tracing import rollout as hooks
 
     monkeypatch.setenv("RL_LENS_ENABLED", "true")
     monkeypatch.setenv("RL_LENS_EXPORTER", "file")
@@ -250,7 +250,7 @@ def test_generation_reward_hooks_preserve_sample_source(monkeypatch, tmp_path):
 
 def test_filter_hook_retains_business_result_and_inline_members(monkeypatch, tmp_path):
     from relax.engine.filters.base_types import DynamicFilterOutput, call_dynamic_filter
-    from relax.utils.rl_decorators import trace_filter_function
+    from relax.utils.tracing.decorators import trace_filter_function
 
     monkeypatch.setenv("RL_LENS_ENABLED", "true")
     monkeypatch.setenv("RL_LENS_EXPORTER", "file")
@@ -275,7 +275,7 @@ def test_filter_hook_retains_business_result_and_inline_members(monkeypatch, tmp
 
 @pytest.mark.parametrize("role", ["actor", "critic"])
 def test_training_rpc_preserves_role_and_propagates_parent(monkeypatch, tmp_path, role):
-    from relax.utils import rl_train_trace
+    from relax.utils.tracing import train as rl_train_trace
 
     monkeypatch.setenv("RL_LENS_ENABLED", "true")
     monkeypatch.setenv("RL_LENS_EXPORTER", "file")
@@ -308,7 +308,7 @@ def test_training_rpc_preserves_role_and_propagates_parent(monkeypatch, tmp_path
 
 
 def test_sample_continuation_keeps_memberships_across_numeric_steps(monkeypatch, tmp_path):
-    from relax.utils.rl_sample_trace import admit_sample
+    from relax.utils.tracing._rollout_sample import _admit_sample as admit_sample
 
     monkeypatch.setenv("RL_LENS_ENABLED", "true")
     monkeypatch.setenv("RL_LENS_EXPORTER", "file")

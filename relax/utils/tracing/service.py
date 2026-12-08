@@ -13,7 +13,17 @@ from functools import wraps
 from inspect import signature
 from typing import Any
 
-from relax.utils.rl_tracing import Stage, current_stage, enabled, set_process_role, stage
+from relax.utils.tracing._runtime import Stage, current_stage, enabled, set_process_role, stage
+
+
+__all__ = [
+    "current",
+    "operation",
+    "restart_requested",
+    "phase_task",
+    "deployment_config",
+    "trace_replica_init",
+]
 
 
 def current() -> Stage | None:

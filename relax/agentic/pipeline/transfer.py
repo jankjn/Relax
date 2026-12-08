@@ -15,7 +15,7 @@ from typing import Any, Callable, List, Optional, Tuple, cast
 
 from relax.agentic.pipeline import GroupExport
 from relax.agentic.profile import mark_sample_agentic_event, mark_sample_agentic_event_once
-from relax.utils.rl_decorators import trace_transfer
+from relax.utils.tracing.decorators import trace_transfer
 from relax.utils.types import Sample
 
 

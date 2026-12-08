@@ -28,8 +28,8 @@ from relax.utils.opd.opd_utils import (
     validate_opd_topk_gather,
 )
 from relax.utils.replay import capture_hooks
-from relax.utils.rl_advantage_trace import record_megatron_advantage_results
-from relax.utils.rl_tracing import stages
+from relax.utils.tracing import stages
+from relax.utils.tracing.advantage import record_megatron_advantage_results
 from relax.utils.training.dataset_metrics import dataset_loss_sums, finalize_dataset_loss_metrics
 from relax.utils.training.fused_ce import ce_implementation, te_cross_entropy
 from relax.utils.training.ppo_utils import (
