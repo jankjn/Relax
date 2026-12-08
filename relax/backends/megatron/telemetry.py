@@ -53,8 +53,8 @@ def initialize(args: Namespace) -> None:
         "dl.context_parallel.size": args.context_parallel_size,
         "dl.expert_parallel.size": args.expert_model_parallel_size,
     }
-    if rl_tracing.enabled(args):
-        resource["rl.run.id"] = rl_tracing.run_id(args)
+    if rl_tracing.enabled():
+        resource["rl.run.id"] = rl_tracing.run_id()
         resource["rl.process.role"] = rl_tracing.process_role()
         group = rl_tracing.process_group()
         if group is not None:

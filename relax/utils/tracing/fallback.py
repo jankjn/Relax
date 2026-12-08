@@ -75,11 +75,11 @@ class _Stages:
 stages = _Stages()
 
 
-def enabled(args: Any = None) -> bool:
+def enabled() -> bool:
     return False
 
 
-def run_id(args: Any = None) -> str:
+def run_id() -> str:
     return ""
 
 
@@ -88,7 +88,7 @@ def get_runtime_envs() -> dict[str, str]:
     return {name: value for name, value in os.environ.items() if name.startswith("OTEL_")}
 
 
-def stage(args: Any, name: str, **options: Any) -> _Span:
+def stage(name: str, **options: Any) -> _Span:
     return _Span(name)
 
 
@@ -98,14 +98,6 @@ def inference_headers(headers: dict[str, str] | None = None) -> dict[str, str] |
 
 def process_role() -> str:
     return "framework"
-
-
-def phase_task(config: Any, phase: str, task: _T) -> _T:
-    return task
-
-
-def deployment_config(config: _T, role: str) -> _T:
-    return config
 
 
 def track_generation_task(task: _T, samples: Any) -> _T:

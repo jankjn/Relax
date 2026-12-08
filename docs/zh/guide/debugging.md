@@ -189,7 +189,7 @@ RL tracing 默认关闭。提交训练前设置 `RL_LENS_ENABLED=true` 可开启
 
 需要输出本地文件时，设置 `RL_LENS_EXPORTER=file`；设置为 `both` 可同时通过 OTLP 导出。文件默认位于 `<系统临时目录>/rl-lens-traces/<run_id>/`，提交任务前设置 `OTEL_EXPORTER_FILE_DIR` 可更改输出根目录。每个进程异步写入独立的 OTLP JSONL 文件，每行是一次 trace 导出请求。读取仍在运行的进程所写文件前，调用 `relax.utils.tracing.flush()` 排空导出队列。若需要在一台机器上收集所有 worker 的输出，请使用共享持久化目录；使用节点本地磁盘时，需要分别收集各 worker 的文件。仅输出文件时不需要 Collector 地址。设置 `RL_LENS_ENABLED=false` 或 `OTEL_SDK_DISABLED=true` 可关闭采集。
 
-展开 `start services` 查看各角色的部署调用，例如 `start actor`，展开 `rl.service.restart` 查看触发角色、局部或全局恢复以及实际重新部署的角色。每次恢复有独立 trace，可用 `rl.run.id` 查询。全局恢复计时到 Controller 重建完成。副本构造返回或抛错时写入 `init <role>_service`，记录本次构造耗时和结果。按角色和 `rl.service.deployment.id` 查询同一部署中的多次构造，再按 Resource 中的主机和 PID 定位进程。
+各服务进程通过 `service.init.{role}` 记录完整构造函数的耗时和结果；构造返回或抛错时结束 span。`role` 取 Ray Serve application name。用 `rl.run.id`、`rl.process.role` 和 `rl.process.group` 查询服务，再按 Resource 中的主机和 PID 区分初始化尝试。
 
 内置普通 rollout 和 Agentic rollout 会通过 W3C headers 将对应 RL span 传给 SGLang：普通请求的 parent 是 `rl.rollout.sample`，Agentic 请求使用该回调中有效、同 trace 的父上下文，缺失、无效或跨 trace 时使用当前 `rl.agent.run`。SGLang 请求继承相同 trace ID，其内部父子树保持不变。使用 `--sglang-enable-trace --sglang-otlp-traces-endpoint "$SGLANG_TRACE_ENDPOINT"` 启用后端采集；该地址必须能被各推理节点访问。后端仍单独导出，不会自动写入上述 RL 文件。
 

@@ -89,7 +89,7 @@ class SessionTrace:
             or self._spec is None
             or self._group is None
             or self.sample_span is not None
-            or not enabled(self._args)
+            or not enabled()
         ):
             return
         spec, group = self._spec, self._group

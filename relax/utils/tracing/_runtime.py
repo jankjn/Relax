@@ -54,7 +54,7 @@ _JOB_CONFIG_FIELDS = (
 )
 
 
-def enabled(args: Namespace | None = None) -> bool:
+def enabled() -> bool:
     """Read the process configuration prepared by initialize_run."""
     return TraceConfig.is_enabled() and bool(os.environ.get("RL_LENS_RUN_ID"))
 
@@ -67,22 +67,22 @@ def initialize_run(args: Namespace) -> None:
         Path(file_dir).expanduser() if file_dir else Path(tempfile.gettempdir()) / "rl-lens-traces"
     )
     sdk_initialize_run(run_id)
-    if enabled(args) and getattr(args, "use_agentic_rollout", False):
+    if enabled() and getattr(args, "use_agentic_rollout", False):
         if not getattr(args, "dump_agentic_obs", None):
             args.dump_agentic_obs = str(Path(args.rl_trace_dir) / "agentic")
         args.agentic_obs_run_id = run_id
-    if enabled(args):
+    if enabled():
         logger.info("RL tracing run: %s, exporter: %s", run_id, os.environ["RL_LENS_EXPORTER"])
 
 
 def record_job_setup(args: Namespace) -> None:
     """Record selected configuration values after service preparation."""
-    with stage(args, "relax.job.setup", level=1) as span:
+    with stage("relax.job.setup", level=1) as span:
         for key in _JOB_CONFIG_FIELDS:
             span.set(f"args.{key}", getattr(args, key, None))
 
 
-def run_id(args: Namespace | None = None) -> str:
+def run_id() -> str:
     return os.environ.get("RL_LENS_RUN_ID", "")
 
 
@@ -100,7 +100,7 @@ def model_name(args: Namespace, role: str = "actor") -> str | None:
 
 
 @contextmanager
-def stage(args: Namespace | None, name: str, *, level: int | None = None, **options: Any) -> Iterator[Stage]:
+def stage(name: str, *, level: int | None = None, **options: Any) -> Iterator[Stage]:
     """Record a stage with an explicit collection level (default: 2)."""
     with Stage(name, level=level, **options) as observation:
         yield observation

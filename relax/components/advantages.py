@@ -19,7 +19,7 @@ from relax.utils.opd.opd_utils import (
 from relax.utils.tq.lifecycle import attach_tq_client
 from relax.utils.tracing import enabled, stages
 from relax.utils.tracing.advantage import record_cpu_advantage_results
-from relax.utils.tracing.service import trace_replica_init
+from relax.utils.tracing.service import trace_service_init
 from relax.utils.training.ppo_utils import compute_approx_kl
 
 
@@ -27,7 +27,7 @@ from relax.utils.training.ppo_utils import compute_approx_kl
 class Advantages(Base):
     """Service for computing advantages and returns from rollout data."""
 
-    @trace_replica_init
+    @trace_service_init
     def __init__(
         self, healthy: Any, pgs: Any, num_gpus: int, config: Namespace, role: str, runtime_env: dict | None = None
     ) -> None:
@@ -92,7 +92,7 @@ class Advantages(Base):
                     if self.config.kl_coef != 0 or self.config.use_kl_loss:
                         adv_data_fields.append("ref_log_probs")
                     consume_opd_advantage_data(adv_data_fields, self.config)
-                    if enabled(self.config):
+                    if enabled():
                         adv_data_fields.append(
                             "sample_export_ids"
                             if getattr(self.config, "use_agentic_rollout", False)

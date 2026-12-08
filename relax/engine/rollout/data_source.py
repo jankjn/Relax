@@ -155,7 +155,7 @@ def _create_dataset(args, tokenizer, processor, multimodal_config=None):
             teacher_prompt_key=getattr(args, "opd_teacher_prompt_key", None),
             teacher_multimodal_keys=teacher_mm_keys,
             record_source=agentic_obs_enabled(args),
-            record_prompt_id=rl_tracing_enabled(args),
+            record_prompt_id=rl_tracing_enabled(),
         )
     else:
         logger.info("Using traditional Dataset (eager loading)")
@@ -179,7 +179,7 @@ def _create_dataset(args, tokenizer, processor, multimodal_config=None):
             teacher_prompt_key=getattr(args, "opd_teacher_prompt_key", None),
             teacher_multimodal_keys=teacher_mm_keys,
             record_source=agentic_obs_enabled(args),
-            record_prompt_id=rl_tracing_enabled(args),
+            record_prompt_id=rl_tracing_enabled(),
         )
 
 

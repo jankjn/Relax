@@ -123,7 +123,7 @@ def test_initialize_run_preserves_exporter_and_normalizes_enabled(monkeypatch, t
     monkeypatch.setenv("OTEL_EXPORTER_FILE_DIR", str(tmp_path / "custom-traces"))
     args = Namespace(use_agentic_rollout=True)
     tracing.initialize_run(args)
-    assert tracing.enabled(args)
+    assert tracing.enabled()
     assert os.environ["RL_LENS_ENABLED"] == "true"
     assert os.environ["RL_LENS_EXPORTER"] == "both"
     assert args.agentic_obs_run_id == tracing.run_id()
@@ -204,8 +204,8 @@ def test_disabled_stage_preserves_business_exception(monkeypatch, enabled, sdk_d
     args = Namespace()
     tracing.initialize_run(args)
     failure = RuntimeError("business failure")
-    assert not tracing.enabled(args)
-    with pytest.raises(RuntimeError) as raised, tracing.stage(args, "disabled") as span:
+    assert not tracing.enabled()
+    with pytest.raises(RuntimeError) as raised, tracing.stage("disabled") as span:
         assert span.span is None
         raise failure
     assert raised.value is failure

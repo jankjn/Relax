@@ -2368,7 +2368,7 @@ class MegatronTrainRayActor(TrainRayActor):
 
         logger.info(f"start to get rollout_id: {rollout_id} data from transfer queue for compute_ref_log_prob.")
         data_fields = ["tokens", "total_lengths", "response_lengths", "loss_masks", "rollout_log_probs"]
-        if enabled(self.args):
+        if enabled():
             data_fields.append(
                 "sample_export_ids" if getattr(self.args, "use_agentic_rollout", False) else "sample_indices"
             )
@@ -2417,7 +2417,7 @@ class MegatronTrainRayActor(TrainRayActor):
                 os.environ["ROUTING_REPLAY_STAGE"] = "record"
         logger.info(f"start to get rollout_id: {rollout_id} data from transfer queue for compute_actor_log_prob.")
         data_fields = ["tokens", "total_lengths", "response_lengths", "loss_masks", "rollout_log_probs"]
-        if enabled(self.args):
+        if enabled():
             data_fields.append(
                 "sample_export_ids" if getattr(self.args, "use_agentic_rollout", False) else "sample_indices"
             )

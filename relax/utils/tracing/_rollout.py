@@ -93,7 +93,7 @@ class _GenerationBatch:
 
 @contextmanager
 def generation_batch(args: Any, *, evaluation: bool = False) -> Iterator[None]:
-    batch = _GenerationBatch(args, evaluation) if enabled(args) else None
+    batch = _GenerationBatch(args, evaluation) if enabled() else None
     token = _GENERATION_BATCH.set(batch)
     try:
         yield
@@ -130,7 +130,7 @@ def trace_generation_window(function: Callable) -> Callable:
 def trace_generation(function: Callable) -> Callable:
     @wraps(function)
     async def call(state: Any, args: Any, sample: Any, *rest: Any, **kwargs: Any) -> Any:
-        if not enabled(args):
+        if not enabled():
             return await function(state, args, sample, *rest, **kwargs)
         batch = _GENERATION_BATCH.get()
         if batch is not None:

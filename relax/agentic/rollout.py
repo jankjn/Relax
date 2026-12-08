@@ -1244,7 +1244,7 @@ def _build_eval_samples(
             system_prompt=args.system_prompt,
             custom_prompt_func=custom_prompt_func,
             record_source=agentic_obs_enabled(args),
-            record_prompt_id=rl_tracing_enabled(args),
+            record_prompt_id=rl_tracing_enabled(),
             source_split="eval",
         )
         samples = []

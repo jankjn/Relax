@@ -17,7 +17,7 @@ from relax.engine.sft.runtime import sft_partition_id
 from relax.utils.async_utils import run
 from relax.utils.tq.lifecycle import attach_tq_client
 from relax.utils.tracing import stages
-from relax.utils.tracing.service import trace_replica_init
+from relax.utils.tracing.service import trace_service_init
 
 
 @serve.deployment(
@@ -32,7 +32,7 @@ class Critic(Base):
     non-"ppo" ``advantage_estimator`` and skip that gate.
     """
 
-    @trace_replica_init
+    @trace_service_init
     def __init__(
         self, healthy: Any, pgs: Optional[Any], num_gpus: int, config: Namespace, role: str, runtime_env: dict = None
     ) -> None:

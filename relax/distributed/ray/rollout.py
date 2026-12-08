@@ -1304,7 +1304,7 @@ class RolloutManager(ReloadableMixin):
                 self._lora_runtime = None
             self._shutdown_all_engines()
         finally:
-            discard_samples(self.args)
+            discard_samples()
             try:
                 # Deregister the worker's Mooncake segment before a fast restart.
                 if getattr(self, "data_system_client", None) is not None:

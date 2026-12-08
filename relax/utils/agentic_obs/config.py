@@ -102,7 +102,7 @@ def train_generation_args(args: Namespace) -> Namespace:
     """
     from relax.utils.tracing import enabled as trace_enabled
 
-    if not agentic_obs_enabled(args) and not trace_enabled(args):
+    if not agentic_obs_enabled(args) and not trace_enabled():
         return args
     import copy
     import uuid

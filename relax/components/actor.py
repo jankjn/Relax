@@ -23,7 +23,7 @@ from relax.utils.async_utils import run
 from relax.utils.opd.opd_utils import set_managed_opd_teacher_on_train_group
 from relax.utils.tq.lifecycle import attach_tq_client
 from relax.utils.tracing import stages
-from relax.utils.tracing.service import trace_replica_init
+from relax.utils.tracing.service import trace_service_init
 from relax.utils.training.intervals import should_save_checkpoint
 
 
@@ -54,7 +54,7 @@ class Actor(Base):
     - sync: Waits for rollout data before each training step
     """
 
-    @trace_replica_init
+    @trace_service_init
     def __init__(
         self,
         healthy: Any,

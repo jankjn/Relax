@@ -35,7 +35,7 @@ class _SampleTrace:
         if not isinstance(sample.metadata, dict):
             sample.metadata = {}
         identity = sample.metadata.setdefault("_rl_sample_id", uuid.uuid4().hex)
-        self.key = (run_id(args), identity)
+        self.key = (run_id(), identity)
         self.prompt_id = sample_prompt_id(sample)
         attrs = {
             "rl.model.name": model_name(args),
@@ -115,7 +115,7 @@ class _SampleTrace:
 def _admit_sample(args: Any, sample: Any, parent: Stage | None, *, evaluation: bool = False) -> _SampleTrace | None:
     metadata = getattr(sample, "metadata", None)
     identity = metadata.get("_rl_sample_id") if isinstance(metadata, dict) else None
-    key = (run_id(args), identity)
+    key = (run_id(), identity)
     if key in _LIVE:
         observation = _LIVE[key]
         observation.admit(parent)
@@ -126,10 +126,10 @@ def _admit_sample(args: Any, sample: Any, parent: Stage | None, *, evaluation: b
 
 
 @best_effort
-def discard_samples(args: Any, samples: list[Any] | None = None) -> None:
+def discard_samples(samples: list[Any] | None = None) -> None:
     identities = None if samples is None else {_sample_attributes(s).get("rl.sample.id") for s in samples}
     for key, observation in list(_LIVE.items()):
-        if key[0] == run_id(args) and (identities is None or key[1] in identities):
+        if key[0] == run_id() and (identities is None or key[1] in identities):
             observation.span.freeze_end()
             observation.span.set("rl.sample.cancelled", True)
             observation.span.set("rl.model.version", observation.version)

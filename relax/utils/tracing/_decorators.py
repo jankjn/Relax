@@ -117,7 +117,7 @@ def trace_filter_function(function: Callable[..., _FilterResult]) -> Callable[..
 
     @wraps(function)
     def call(args: Namespace, samples: list[Sample], *rest: Any, **kwargs: Any) -> _FilterResult:
-        if not enabled(args):
+        if not enabled():
             return function(args, samples, *rest, **kwargs)
         with stages.data_filter(filter_name=args.dynamic_sampling_filter_path) as span:
             result = function(args, samples, *rest, **kwargs)

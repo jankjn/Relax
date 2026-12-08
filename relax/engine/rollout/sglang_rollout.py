@@ -952,7 +952,7 @@ async def abort(args: Namespace, rollout_id: int) -> tuple[list[list[Sample]], l
 
             for task in done:
                 if not task.cancelled() and task.exception() is None:
-                    discard_samples(args, task.result())
+                    discard_samples(task.result())
             continue
 
         # for partial rollout, collect the partial samples into the data buffer
@@ -1445,7 +1445,7 @@ async def eval_rollout_single_dataset(
     global EVAL_PROMPT_DATASET
 
     prepare_model_maybe_update_args(args, completeness="metadata")
-    record_prompt_id = rl_tracing_enabled(args)
+    record_prompt_id = rl_tracing_enabled()
     cache_key = dataset_cfg.cache_key + (args.hf_checkpoint, args.apply_chat_template, record_prompt_id)
     if cache_key not in EVAL_PROMPT_DATASET:
         tokenizer = load_tokenizer(args.hf_checkpoint, trust_remote_code=True)

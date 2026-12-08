@@ -95,7 +95,7 @@ class _ClearMLAdapter(metaclass=SingletonMeta):
             reuse_last_task_id=False,
             auto_connect_frameworks={"tensorboard": False, "pytorch": False},
         )
-        with stage(None, "relax.clearml.task") as span:
+        with stage("relax.clearml.task") as span:
             span.freeze_end(span.start_time)
             span.set("clearml.project.name", self.project_name)
             span.set("clearml.task.id", self._task.id)

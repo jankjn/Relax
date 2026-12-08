@@ -56,22 +56,17 @@ for decorate in [
     decorators.trace_transfer(samples_arg="samples", partition_arg="partition"),
     decorators.trace_filter_function, rollout.trace_generation, rollout.trace_generation_window,
     train.trace_log_probs(prefix_arg="prefix"), train.trace_train_rank,
-    train.trace_model_train(step_arg="step", model_arg="model"), service.trace_replica_init,
+    train.trace_model_train(step_arg="step", model_arg="model"), service.trace_service_init,
 ]:
     assert decorate(original) is original
     assert decorate(asynchronous) is asynchronous
 assert asyncio.run(asynchronous(7)) == 7
 
 config, task = object(), object()
-assert service.deployment_config(config, "actor") is config
-assert service.deployment_config(config=config, role="actor") is config
-assert service.phase_task(config, "deploy", task) is task
 assert rollout.track_generation_task(task, object()) is task
 assert rollout.track_generation_task(task=task, samples=object()) is task
-assert service.current() is None
-service.restart_requested(config, "actor", "local", 1)
 rollout.seal_generation_batch()
-rollout.discard_samples(config, object())
+rollout.discard_samples(object())
 train.set_megatron_process_attributes(0, 1)
 train.record_samples(object())
 train.record_optimizer_result(True)
@@ -90,7 +85,7 @@ for name in ["rollout_step", "rollout_generate", "rollout_sample", "agent_run", 
         assert span.context() is None and isinstance(span.freeze_end(), int)
         span.end(RuntimeError("ignored"))
 
-for context in [tracing.stage(None, "custom"), service.operation(config, "startup"),
+for context in [tracing.stage("custom"),
                 tracing.iteration_context(3), rollout.generation_batch(config),
                 train.record_update(config, 0, 0, "actor")]:
     try:

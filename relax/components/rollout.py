@@ -22,7 +22,7 @@ from relax.utils.env import Envs
 from relax.utils.http_utils import _wrap_ipv6
 from relax.utils.tq.lifecycle import attach_tq_client
 from relax.utils.tracing import current_headers, set_process_attribute, stages
-from relax.utils.tracing.service import trace_replica_init
+from relax.utils.tracing.service import trace_service_init
 
 
 app = FastAPI()
@@ -327,7 +327,7 @@ ROLLOUT_SERVE_MAX_ONGOING_REQUESTS = Envs.ROLLOUT_SERVE_MAX_ONGOING_REQUESTS
 class Rollout(Base):
     """The class to run rollout and convert rollout data to training data."""
 
-    @trace_replica_init
+    @trace_service_init
     def __init__(
         self,
         healthy: Any,
