@@ -26,7 +26,7 @@ class _CPUWorker:
         set_process_attribute("rl.parallel.global.rank", self._rank)
         set_process_attribute("rl.parallel.global.world_size", self._world_size)
 
-    @train.training_rpc
+    @train.trace_train_rank
     @trace_iteration
     def train(self, rollout_id, *, trace_headers=None):
         import sys
@@ -54,10 +54,13 @@ class _CPUWorker:
             with stages.advantage_compute(estimator="grpo"):
                 pass
 
-        with train.window(self.args, "actor", rollout_id, data={"sample_indices": [7]}):
+        @train.trace_model_train(step_arg="rollout_id", model_arg="model")
+        def model_train(rollout_id, model, optimizer, opt_param_scheduler, data_iterator, num_microbatches):
             if rollout_id == 3 and self._rank == 1:
                 raise ValueError("failed on rank 1")
-        return os.getpid()
+            return os.getpid()
+
+        return model_train(rollout_id, [SimpleNamespace(role=self.role)], None, None, data, [1])
 
     train_hybrid = train
     train_async = train

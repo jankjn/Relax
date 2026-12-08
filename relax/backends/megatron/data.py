@@ -473,8 +473,10 @@ def get_batch(
         batch, _ = next(data_iterator)
 
     from relax.utils.agentic_obs.train_hooks import capture_training_input
+    from relax.utils.rl_train_trace import record_samples
 
     capture_training_input(batch)
+    record_samples(batch)
     if isinstance(batch, PrepackedBatch):
         return batch
 
@@ -947,9 +949,6 @@ def get_batch(
                     total - response
                     for total, response in zip(batch["total_lengths"], batch["response_lengths"], strict=True)
                 ]
-    from relax.utils.rl_train_trace import prepare_batch
-
-    prepare_batch(batch)
     batch = move_tensors_to_device(batch, batch["tokens"].device)
     if pack_device is not None:
         batch = PrepackedBatch(batch)

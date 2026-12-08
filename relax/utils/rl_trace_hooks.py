@@ -247,31 +247,3 @@ def trace_log_probs(*, prefix_arg: str) -> Callable[[Callable], Callable]:
         return call
 
     return decorate
-
-
-def trace_train(function: Callable) -> Callable:
-    @wraps(function)
-    def call(
-        rollout_id: int,
-        model: Any,
-        optimizer: Any,
-        opt_param_scheduler: Any,
-        data_iterator: Any,
-        num_microbatches: Any,
-    ) -> Any:
-        from megatron.training import get_args
-
-        from relax.utils.rl_train_trace import window
-
-        args = get_args()
-        role = getattr(model[0], "role", "actor")
-        with window(args, role, rollout_id, data=getattr(data_iterator[0], "rollout_data", {})):
-            return function(rollout_id, model, optimizer, opt_param_scheduler, data_iterator, num_microbatches)
-
-    return call
-
-
-def optimizer_result(rollout_id: int, step_id: int, successful: bool, reason: str | None = None) -> None:
-    from relax.utils.rl_train_trace import optimizer_result as record
-
-    record(successful, reason)

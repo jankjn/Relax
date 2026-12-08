@@ -284,9 +284,9 @@ def test_training_rpc_preserves_role_and_propagates_parent(monkeypatch, tmp_path
     owner = SimpleNamespace(args=args, role=role)
     result = object()
 
-    @rl_train_trace.training_rpc
+    @rl_train_trace.trace_train_rank
     def train(owner, rollout_id):
-        rank = rl_train_trace.current_rank_span()
+        rank = tracing.current_stage()
         assert rank.span.attributes["rl.parallel.global.rank"] == 1
         assert rank.span.attributes["rl.parallel.global.world_size"] == 2
         assert rank.span.attributes["rl.step.id"] == rollout_id
@@ -297,7 +297,7 @@ def test_training_rpc_preserves_role_and_propagates_parent(monkeypatch, tmp_path
         tracing.set_process_attribute("rl.parallel.global.rank", 1)
         tracing.set_process_attribute("rl.parallel.global.world_size", 2)
         assert train(owner, 3, trace_headers=parent.headers()) is result
-    assert rl_train_trace.current_rank_span() is None
+    assert tracing.current_stage() is None
     root = tmp_path / "rl-lens-traces" / tracing.run_id()
     records = read_spans(root)
     dispatch = next(record for record in records if record["name"] == f"rl.{role}.train_step")

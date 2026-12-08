@@ -92,7 +92,7 @@ from relax.utils.reloadable_process_group import destroy_process_groups, monkey_
 from relax.utils.replay import capture_hooks
 from relax.utils.rl_trace_hooks import trace_iteration, trace_log_probs
 from relax.utils.rl_tracing import enabled, stages, traced
-from relax.utils.rl_train_trace import set_megatron_process_attributes, training_rpc
+from relax.utils.rl_train_trace import set_megatron_process_attributes, trace_train_rank
 from relax.utils.rotate_ckpt import rotate_ckpt
 from relax.utils.s3_model_loader import prepare_model_maybe_update_args
 from relax.utils.score_centering import SCORE_CENTERING_TRAIN_FIELDS
@@ -1453,9 +1453,9 @@ class MegatronTrainRayActor(TrainRayActor):
         """Backward-compatible name kept for existing internal call sites."""
         self._run_step_evaluation(rollout_id, end_update_weight=end_update_weight)
 
-    @training_rpc
-    @manual_gc_training
     @trace_iteration
+    @trace_train_rank
+    @manual_gc_training
     def train(self, rollout_id: int, *, trace_headers: dict[str, str] | None = None) -> None:
         if self.args.offload_rollout and dist.get_rank() == 0:
             pre_train_offload_handles = []
@@ -2612,9 +2612,9 @@ class MegatronTrainRayActor(TrainRayActor):
             if clear_routing_replay_forward:
                 RoutingReplay.clear_all_forward()
 
-    @training_rpc
-    @manual_gc_training
     @trace_iteration
+    @trace_train_rank
+    @manual_gc_training
     def train_hybrid(self, rollout_id: int, *, trace_headers: dict[str, str] | None = None) -> None:
         """Hybrid mode: actor internally handles ref/actor_fwd/advantages
         computation via _switch_model, then trains, while using the async data
@@ -2865,9 +2865,9 @@ class MegatronTrainRayActor(TrainRayActor):
         if is_train_done:
             self._wait_for_previous_eval()
 
-    @training_rpc
-    @manual_gc_training
     @trace_iteration
+    @trace_train_rank
+    @manual_gc_training
     def train_async(self, rollout_id: int, *, trace_headers: dict[str, str] | None = None) -> None:
         if self.args.use_routing_replay:
             os.environ["ROUTING_REPLAY_STAGE"] = "replay_backward"

@@ -50,6 +50,26 @@ def run(tmp_path, monkeypatch):
         sdk_tracing._TRACER_PROVIDER.shutdown()
 
 
+@pytest.fixture
+def run_train(monkeypatch):
+    """Call the real decorator through model.train's six-argument interface."""
+
+    def invoke(args, rollout_id, body, *, role="actor"):
+        from relax.utils.rl_train_trace import trace_model_train
+
+        @trace_model_train(step_arg="rollout_id", model_arg="model")
+        def entry(rollout_id, model, optimizer, opt_param_scheduler, data_iterator, num_microbatches):
+            return body()
+
+        with monkeypatch.context() as boundary:
+            if "megatron" not in sys.modules:
+                boundary.setitem(sys.modules, "megatron", SimpleNamespace())
+            boundary.setitem(sys.modules, "megatron.training", SimpleNamespace(get_args=lambda: args))
+            return entry(rollout_id, [SimpleNamespace(role=role)], None, None, [], [])
+
+    return invoke
+
+
 def spans(root, name=None):
     tracing.flush()
     result = []
@@ -859,7 +879,76 @@ def test_agent_trace_preserves_branches_attempts_and_cross_step_identity(run):
     assert {item["export_id"] for item in data["exports"]} == {"11", "12"}
 
 
-def test_megatron_process_topology_reaches_rank_phase_and_direct_spans(run, monkeypatch):
+@pytest.mark.parametrize("fails", [False, True])
+def test_trace_model_train_preserves_calls_outside_training_rpc(run, monkeypatch, fails):
+    from relax.utils import rl_train_trace as train
+
+    _, root = run
+    arguments = (3, object(), object(), object(), object(), object())
+    result = object()
+    failure = RuntimeError("training failed")
+
+    def unexpected_args():
+        pytest.fail("Untraced calls must not require Megatron arguments")
+
+    monkeypatch.setitem(sys.modules, "megatron.training", SimpleNamespace(get_args=unexpected_args))
+
+    @train.trace_model_train(step_arg="rollout_id", model_arg="model")
+    def entry(rollout_id, model, optimizer, opt_param_scheduler, data_iterator, num_microbatches):
+        assert (rollout_id, model, optimizer, opt_param_scheduler, data_iterator, num_microbatches) == arguments
+        if fails:
+            raise failure
+        return result
+
+    with tracing.stages.actor_train() as parent:
+        if fails:
+            with pytest.raises(RuntimeError) as raised:
+                entry(*arguments)
+            assert raised.value is failure
+        else:
+            assert entry(*arguments) is result
+        assert tracing.current_stage() is parent
+    assert len(spans(root, "rl.actor.train")) == 1
+
+
+@pytest.mark.parametrize("call_style", ["positional", "keyword", "defaults"])
+def test_trace_model_train_extracts_configured_parameters(run, monkeypatch, call_style):
+    import inspect
+
+    from relax.utils import rl_train_trace as train
+
+    args, root = run
+    model = [SimpleNamespace(role="critic")]
+    result = object()
+    if "megatron" not in sys.modules:
+        monkeypatch.setitem(sys.modules, "megatron", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "megatron.training", SimpleNamespace(get_args=lambda: args))
+
+    @train.trace_model_train(step_arg="step", model_arg="models")
+    def entry(payload, step=7, *, models=model, option=None):
+        assert payload == "input" and step == 7
+        assert models is model and option is result
+        assert tracing.current_stage().name == "rl.critic.train"
+        return result
+
+    @train.trace_train_rank
+    def execute(owner, rollout_id):
+        if call_style == "positional":
+            return entry("input", 7, models=model, option=result)
+        if call_style == "keyword":
+            return entry(payload="input", step=7, models=model, option=result)
+        return entry("input", option=result)
+
+    with tracing.stages.train_step("critic", step=7) as parent:
+        assert execute(SimpleNamespace(args=args, role="critic"), 7, trace_headers=parent.headers()) is result
+    (record,) = spans(root, "rl.critic.train")
+    (rank,) = spans(root, "rl.critic.train_rank")
+    assert record["parentSpanId"] == rank["spanId"]
+    assert attrs(record)["rl.step.id"] == "7"
+    assert inspect.signature(entry) == inspect.signature(entry.__wrapped__)
+
+
+def test_megatron_process_topology_reaches_rank_phase_and_direct_spans(run, monkeypatch, run_train):
     from relax.utils import rl_train_trace as train
 
     args, root = run
@@ -891,13 +980,16 @@ def test_megatron_process_topology_reaches_rank_phase_and_direct_spans(run, monk
     def forward(owner, data_iterator, num_microbatches, store_prefix=""):
         return None
 
-    @train.training_rpc
+    @train.trace_train_rank
     def execute(owner, rollout_id):
         forward(owner, [], 1, store_prefix="ref_")
         with tracing.stages.advantage_compute():
             pass
-        with train.window(args, "actor", rollout_id):
+
+        def train_body():
             pass
+
+        run_train(args, rollout_id, train_body)
 
     with tracing.stages.train_step("actor", step=7) as dispatch:
         worker = SimpleNamespace(args=args, role="actor", _rank=5, _world_size=32)
@@ -926,24 +1018,16 @@ def test_megatron_process_topology_reaches_rank_phase_and_direct_spans(run, monk
 
 
 @pytest.mark.parametrize("identity_kind", ["export", "index"])
-@pytest.mark.parametrize("masked_value", [4.0, float("nan")])
-@pytest.mark.parametrize("full_advantage", [False, True])
-def test_training_rpc_retains_each_cp_shard_on_its_worker(
-    run, monkeypatch, masked_value, full_advantage, identity_kind
-):
-    import time
-
+def test_actor_train_records_update_membership_from_cpu_identities(run, monkeypatch, identity_kind, run_train):
     import torch
 
     from relax.utils import rl_train_trace as train
+    from scripts.tools.validate_rl_traces import validate
 
     args, root = run
     args.advantage_estimator = "grpo"
-    args.use_agentic_rollout = identity_kind == "export"
     identity_field = "sample_export_ids" if identity_kind == "export" else "sample_indices"
     result_key = "export_id" if identity_kind == "export" else "sample_index"
-    args.qkv_format = "thd"
-    args.agentic_obs_train_generation_id = "generation"
     cp = {"rank": 0}
     mpu = SimpleNamespace(
         get_tensor_model_parallel_rank=lambda: 0,
@@ -958,73 +1042,133 @@ def test_training_rpc_retains_each_cp_shard_on_its_worker(
         get_pipeline_model_parallel_world_size=lambda: 1,
         get_expert_model_parallel_world_size=lambda: 1,
     )
-    monkeypatch.setitem(sys.modules, "megatron", SimpleNamespace())
     monkeypatch.setitem(sys.modules, "megatron.core", SimpleNamespace(mpu=mpu))
 
-    def slice_cp(mask, *args, **kwargs):
-        return mask[cp["rank"] * 2 : (cp["rank"] + 1) * 2]
-
-    monkeypatch.setitem(
-        sys.modules, "relax.backends.megatron.cp_utils", SimpleNamespace(slice_log_prob_with_cp=slice_cp)
-    )
-
-    @train.training_rpc
+    @train.trace_train_rank
     def execute(owner, rollout_id):
+        # Meta tensors reject host reads; tracing only needs the CPU identities.
         data = {
             identity_field: [23],
-            "total_lengths": [6],
-            "response_lengths": [4],
-            "loss_masks": [torch.ones(4)],
-            "advantages": [
-                torch.tensor([2.0, masked_value, 6.0, masked_value])
-                if full_advantage
-                else torch.tensor([2.0 if cp["rank"] == 0 else 6.0, masked_value])
-            ],
+            "loss_masks": [torch.empty(4, device="meta")],
+            "advantages": [torch.empty(4, device="meta")],
         }
-        with train.window(args, "actor", rollout_id, data=data):
-            with train.update(args, rollout_id, 0, "actor"):
-                train.prepare_batch(data)
-                # Device tensors cannot be read on the host; use the CPU snapshot
-                # retained before the existing batch-to-device conversion.
-                data[identity_field] = torch.tensor([23], device="meta")
-                train.capture(args, data, masks=[torch.tensor([1.0, 0.0, 1.0, 0.0])])
-                train.optimizer_result(False, "zero_effective_tokens")
-        time.sleep(0.01)  # checkpoint/offload outside the observed window
-        cp["rank"] += 10  # live group queries are no longer valid after offload
 
-    with tracing.stage(args, "rl.actor.train_step", step=0) as dispatch:
+        def train_body():
+            for step in (0, 1):
+                data[identity_field] = [23]
+                with train.record_update(args, rollout_id, step, "actor"):
+                    train.record_samples(data)
+                    train.record_samples(data)  # Repeated microbatches share one relation.
+                    train.record_samples({**data, "__is_dummy__": True})
+                    data[identity_field] = torch.empty(1, device="meta")
+                    train.record_optimizer_result(step == 1, "zero_effective_tokens" if step == 0 else None)
+
+        run_train(args, rollout_id, train_body)
+        assert len(spans(root, "rl.actor.train")) == cp["rank"] + 1
+
+    with tracing.stages.train_step("actor", step=0) as dispatch:
         for rank in (0, 1):
             cp["rank"] = rank
             train.set_megatron_process_attributes(rank, 2)
-            worker = SimpleNamespace(args=args, role="actor", _rank=rank, _world_size=2)
-            assert execute(worker, 0, trace_headers=dispatch.headers()) is None
+            assert execute(SimpleNamespace(args=args, role="actor"), 0, trace_headers=dispatch.headers()) is None
     rank_spans = {r["spanId"]: r for r in spans(root, "rl.actor.train_rank")}
-    stages = spans(root, "rl.actor.train")
-    assert len(stages) == len(rank_spans) == 2
+    records = spans(root, "rl.actor.train")
+    assert len(records) == len(rank_spans) == 2
     assert not spans(root, "rl.actor.train.sample")
-    for record in stages:
-        rank = int(attrs(record)["rl.parallel.global.rank"])
-        assert attrs(record)["rl.parallel.cp.rank"] == str(rank)
+    for record in records:
         assert record["traceId"] == dispatch.context()["trace_id"]
-        assert attrs(rank_spans[record["parentSpanId"]])["rl.parallel.global.rank"] == str(rank)
-        assert attrs(record)["rl.batch.size"] == "1"
-        result = artifact(record, "rl.train.results")
-        assert result["updates"] == [
-            {"update_id": "generation:actor:0:0", "status": "skipped", "reason": "zero_effective_tokens"}
-        ]
-        assert result["uses"] == [
-            {
-                result_key: "23",
-                "effective_tokens": 1,
-                "update_id": "generation:actor:0:0",
-                "used": True,
-                "advantage_mean": 2.0 if rank == 0 else 6.0,
-            }
-        ]
-        assert record.get("status", {}).get("code", 0) == 0
+        assert attrs(rank_spans[record["parentSpanId"]])["rl.parallel.cp.rank"] == attrs(record)["rl.parallel.cp.rank"]
+        assert "rl.batch.size" not in attrs(record)
+        assert artifact(record, "rl.train.results") == {
+            "updates": [
+                {"update_id": "generation:actor:0:0", "status": "skipped", "reason": "zero_effective_tokens"},
+                {"update_id": "generation:actor:0:1", "status": "committed", "reason": None},
+            ],
+            "uses": (
+                [{result_key: "23", "update_id": f"generation:actor:0:{step}"} for step in (0, 1)]
+                if attrs(record)["rl.parallel.cp.rank"] == "0"
+                else []
+            ),
+        }
+    validate(root, min_train_steps=1)
 
 
-def test_checkpoint_failure_preserves_finished_training_without_changing_exception(run, monkeypatch):
+@pytest.mark.parametrize("fails", [False, True])
+def test_critic_train_records_only_timing(run, monkeypatch, fails, run_train):
+    from relax.utils import rl_train_trace as train
+
+    args, root = run
+    failure = RuntimeError("critic failed")
+
+    def unexpected_collection(value):
+        pytest.fail("Critic training must not collect results")
+
+    monkeypatch.setattr(train, "_cpu_list", unexpected_collection)
+
+    @train.trace_train_rank
+    def execute(owner, rollout_id):
+        data = {"sample_export_ids": [23]}
+
+        def train_body():
+            with train.record_update(args, rollout_id, 0, "critic"):
+                train.record_samples(data)
+                train.record_optimizer_result(True)
+                if fails:
+                    raise failure
+
+        run_train(args, rollout_id, train_body, role="critic")
+
+    with tracing.stages.train_step("critic", step=0) as parent:
+        with pytest.raises(RuntimeError) if fails else nullcontext():
+            execute(SimpleNamespace(args=args, role="critic"), 0, trace_headers=parent.headers())
+    (record,) = spans(root, "rl.critic.train")
+    (rank,) = spans(root, "rl.critic.train_rank")
+    assert record["parentSpanId"] == rank["spanId"]
+    assert "rl.train.results" not in attrs(record)
+    assert "relax.observation.partial" not in attrs(record)
+    assert record.get("status", {}).get("code", 0) == (2 if fails else 0)
+    assert tracing.current_stage() is None
+
+
+def test_actor_train_preserves_update_when_identity_capture_fails(run, monkeypatch, run_train):
+    import torch
+
+    from relax.utils import rl_train_trace as train
+
+    args, root = run
+    args.advantage_estimator = "grpo"
+    monkeypatch.setitem(
+        sys.modules,
+        "megatron.core",
+        SimpleNamespace(
+            mpu=SimpleNamespace(
+                get_tensor_model_parallel_rank=lambda: 0,
+                is_pipeline_last_stage=lambda: True,
+                get_context_parallel_rank=lambda: 0,
+            )
+        ),
+    )
+
+    @train.trace_train_rank
+    def execute(owner, rollout_id):
+        def train_body():
+            with train.record_update(args, rollout_id, 0, "actor"):
+                train.record_samples({"sample_export_ids": torch.empty(1, device="meta")})
+                train.record_optimizer_result(True)
+
+        run_train(args, rollout_id, train_body)
+
+    with tracing.stages.train_step("actor", step=0) as parent:
+        execute(SimpleNamespace(args=args, role="actor"), 0, trace_headers=parent.headers())
+    (record,) = spans(root, "rl.actor.train")
+    assert artifact(record, "rl.train.results") == {
+        "updates": [{"update_id": "generation:actor:0:0", "status": "committed", "reason": None}],
+        "uses": [],
+    }
+    assert artifact(record, "relax.observation.partial")["errors"]
+
+
+def test_checkpoint_failure_preserves_finished_training_without_changing_exception(run, monkeypatch, run_train):
     from relax.utils import rl_train_trace as train
 
     args, root = run
@@ -1040,11 +1184,13 @@ def test_checkpoint_failure_preserves_finished_training_without_changing_excepti
     monkeypatch.setitem(sys.modules, "megatron.core", SimpleNamespace(mpu=mpu))
     original = OSError("checkpoint failed")
 
-    @train.training_rpc
+    @train.trace_train_rank
     def execute(owner, rollout_id):
-        with train.window(args, "actor", rollout_id, data={"sample_indices": [1]}):
-            with train.update(args, rollout_id, 0, "actor"):
-                train.optimizer_result(True)
+        def train_body():
+            with train.record_update(args, rollout_id, 0, "actor"):
+                train.record_optimizer_result(True)
+
+        run_train(args, rollout_id, train_body)
         raise original
 
     with tracing.stage(args, "rl.actor.train_step", step=0) as dispatch:
@@ -1590,7 +1736,7 @@ def test_rank_weight_sync_preserves_publication_and_independent_startup(run, del
         assert span.span.is_recording()
         return result
 
-    @train.training_rpc
+    @train.trace_train_rank
     @hooks.trace_iteration
     def execute(worker, rollout_id):
         return sync(worker)
@@ -1755,7 +1901,7 @@ def test_megatron_advantage_ends_after_results_without_waiting_for_rpc(megatron_
     pending = Future()
     monkeypatch.setattr(advantage_trace, "_get_megatron_advantage_results", lambda *_args: pending)
 
-    @train.training_rpc
+    @train.trace_train_rank
     def execute(owner, rollout_id):
         assert loss.compute_advantages_and_returns(args, data) is None
 
@@ -1853,13 +1999,13 @@ advantage_trace.record_megatron_advantage_results(span, None, {})
     assert artifact(record, "rl.advantage.results") == [{"sample_index": "23", "token_count": 3, "mean": 2.0}]
 
 
-def test_async_training_starts_at_train_call_not_rpc_entry(run, monkeypatch):
+def test_async_training_starts_at_train_call_not_rpc_entry(run, monkeypatch, run_train):
     from relax.utils import rl_train_trace as train
 
     args, root = run
     args.advantage_estimator = "grpo"
     clock = {"now": 100}
-    monkeypatch.setattr(train.time, "time_ns", lambda: clock["now"])
+    monkeypatch.setattr(sdk_tracing.time, "time_ns", lambda: clock["now"])
     mpu = SimpleNamespace(
         is_pipeline_last_stage=lambda **kw: True,
         get_tensor_model_parallel_rank=lambda: 0,
@@ -1869,11 +2015,14 @@ def test_async_training_starts_at_train_call_not_rpc_entry(run, monkeypatch):
     )
     monkeypatch.setitem(sys.modules, "megatron.core", SimpleNamespace(mpu=mpu))
 
-    @train.training_rpc
+    @train.trace_train_rank
     def train_async(owner, rollout_id):
         clock["now"] = 500  # data preparation before entering actual train
-        with train.window(args, "actor", rollout_id):
+
+        def train_body():
             clock["now"] = 600
+
+        run_train(args, rollout_id, train_body)
         clock["now"] = 900  # checkpoint/export after train
 
     with tracing.stage(args, "rl.actor.train_step", step=0) as dispatch:
@@ -2491,7 +2640,7 @@ with stage(None, "replica.after_init"):
     assert not hasattr(args, "_rl_service_deployment")
 
 
-def test_native_megatron_step_inherits_rank_local_training_window(run, monkeypatch):
+def test_native_megatron_step_inherits_rank_local_training_window(run, monkeypatch, run_train):
     from opentelemetry import trace
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -2525,15 +2674,18 @@ def test_native_megatron_step_inherits_rank_local_training_window(run, monkeypat
         with tracer.start_as_current_span("megatron.microbatch.forward"):
             pass
 
-    @train.training_rpc
+    @train.trace_train_rank
     def execute(owner, rollout_id):
         forward(owner, [SimpleNamespace(rollout_data={"sample_indices": [23]})], 1, store_prefix="ref_")
         with tracer.start_as_current_span("between_phases"):
             pass
-        with train.window(args, "actor", rollout_id):
+
+        def train_body():
             with telemetry.observe_step(rollout_id, 0, "actor"):
                 with tracer.start_as_current_span("megatron.microbatch.backward"):
                     raise RuntimeError("failed backward")
+
+        run_train(args, rollout_id, train_body)
 
     with tracing.stage(args, "rl.actor.train_step") as dispatch:
         owner = SimpleNamespace(args=args, role="actor", _rank=0, _world_size=1)
@@ -2563,7 +2715,6 @@ def test_native_megatron_step_inherits_rank_local_training_window(run, monkeypat
         assert f"{child.context.trace_id:032x}" == parent["traceId"]
         assert f"{child.parent.span_id:016x}" == parent["spanId"]
     assert trace.get_current_span() is previous
-    assert train.current_window_span() is None
     with telemetry.observe_step(3, 0, "actor"):
         pass
     expected_parent = previous.get_span_context() if previous.get_span_context().is_valid else None

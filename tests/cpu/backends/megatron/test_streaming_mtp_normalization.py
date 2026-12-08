@@ -16,7 +16,7 @@ from types import ModuleType, SimpleNamespace
 import pytest
 import torch
 
-from relax.utils.rl_trace_hooks import trace_train
+from relax.utils.rl_train_trace import trace_model_train
 
 
 _ROOT = Path(__file__).resolve().parents[4]
@@ -102,7 +102,7 @@ def _train_loop(monkeypatch, step, *, enable_mtp=True, per_token=False):
 
     monkeypatch.setitem(sys.modules, "megatron.training", SimpleNamespace(get_args=lambda: args))
     namespace = {
-        "trace_train": trace_train,
+        "trace_model_train": trace_model_train,
         "observe_step": observe_step,
         "torch": torch,
         "get_args": lambda: args,

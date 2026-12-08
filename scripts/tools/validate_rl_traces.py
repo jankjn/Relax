@@ -112,7 +112,7 @@ def validate(root: Path, min_train_steps: int = 0) -> dict:
                             if span["name"].endswith(".train"):
                                 steps.add(attrs["rl.step.id"])
                                 for key in ("rl.batch.id", "rl.batch.size", "rl.model.name", "rl.backend.name"):
-                                    if (
+                                    if (minor >= 21 and key in ("rl.batch.id", "rl.batch.size")) or (
                                         minor >= 18
                                         and key == "rl.batch.size"
                                         and attrs.get("rl.timing.scope") == "rank_local"
@@ -161,7 +161,9 @@ def validate(root: Path, min_train_steps: int = 0) -> dict:
             scope = attrs.get("rl.timing.scope")
             if scope == "representative_rank" or "rl.timing.ranks" in attrs:
                 raise ValueError("New training spans must be emitted by individual ranks")
-            if name in ("rl.actor.train", "rl.critic.train") and scope != "rank_local":
+            if name in ("rl.actor.train", "rl.critic.train") and not (
+                scope == "rank_local" or (minor >= 21 and scope == "operation")
+            ):
                 raise ValueError("Megatron training stage is missing rank-local timing")
             parent_key = (trace_id, span.get("parentSpanId"))
             parent = records.get(parent_key)
@@ -176,7 +178,7 @@ def validate(root: Path, min_train_steps: int = 0) -> dict:
                 if not 0 <= rank < size or scope != "operation" or attrs["rl.step.id"] != parent[1]["rl.step.id"]:
                     raise ValueError("Invalid training rank identity")
                 rank_children.setdefault(parent_key, {})[rank] = size
-            elif scope == "rank_local":
+            elif scope == "rank_local" or name in ("rl.actor.train", "rl.critic.train"):
                 if (
                     parent is None
                     or parent[0]["name"] not in ("rl.actor.train_rank", "rl.critic.train_rank")
@@ -233,7 +235,7 @@ def validate(root: Path, min_train_steps: int = 0) -> dict:
                     if attrs.get(key) != parent[1].get(key):
                         raise ValueError(f"Rollout child {name} disagrees with its parent on {key}")
             if attrs.get("rl.timing.scope") == "representative_rank" or attrs.get("rl.backend.name") == "megatron":
-                training_sides = (None, "training") if name.endswith(".log_probs") else ("training",)
+                training_sides = (None, "training") if minor >= 21 or name.endswith(".log_probs") else ("training",)
                 if side not in training_sides:
                     raise ValueError(f"Missing training execution side for {name}")
             if attrs.get("rl.backend.name") == "sglang" and name in (
