@@ -9,11 +9,10 @@ the producer stream and read after the operation.
 from __future__ import annotations
 
 import math
-import threading
 import time
 import uuid
 from collections import defaultdict
-from concurrent.futures import CancelledError, Future
+from concurrent.futures import Future
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -91,56 +90,6 @@ def set_megatron_process_attributes(rank: int, world_size: int) -> None:
     }
     for key, value in attributes.items():
         set_process_attribute(key, value)
-
-
-def dispatch_training(group: Any, method: str, rollout_id: int) -> list:
-    """Fan out one request, preserving the existing nonblocking ObjectRef
-    API."""
-    workers = group._actor_handlers
-    if getattr(group.args, "train_backend", "megatron") != "megatron" or not enabled(group.args):
-        return [getattr(worker, method).remote(rollout_id) for worker in workers]
-
-    parent = stages.train_step(
-        group.role,
-        role=f"{group.role}_service",
-        group=group.role,
-        step=rollout_id,
-        execution_side="training",
-        backend_name="megatron",
-    )
-    headers = parent.headers()
-    kwargs = {"trace_headers": headers} if headers else {}
-    try:
-        refs = [getattr(worker, method).remote(rollout_id, **kwargs) for worker in workers]
-    except BaseException as error:
-        parent.end(error)
-        raise
-
-    # RayTrainGroup also has fire-and-forget callers. Observe acknowledgements
-    # without blocking them, reading training results or changing the returned refs.
-    remaining = len(refs)
-    failure = None
-    lock = threading.Lock()
-
-    def acknowledge(future: Future) -> None:
-        nonlocal remaining, failure
-        error = CancelledError() if future.cancelled() else future.exception()
-        with lock:
-            if error is not None and failure is None:
-                failure = error
-            remaining -= 1
-            if remaining == 0:
-                parent.end(failure)
-
-    try:
-        if not refs:
-            parent.end()
-        for ref in refs:
-            ref.future().add_done_callback(acknowledge)
-    except Exception as error:
-        logger.warning("RL OTel could not observe training acknowledgements: %s", error)
-        parent.end(error)
-    return refs
 
 
 def current_rank_span() -> Stage | None:

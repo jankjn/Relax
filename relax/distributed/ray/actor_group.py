@@ -1,7 +1,7 @@
 # Copyright (c) 2026 Relax Authors. All Rights Reserved.
 
 import os
-from typing import Any
+from typing import Any, Optional
 
 import ray
 from ray.util.placement_group import PlacementGroup
@@ -11,7 +11,6 @@ from relax.core.node_group_affinity import with_control_plane_affinity
 from relax.distributed.ray.utils import NOSET_VISIBLE_DEVICES_ENV_VARS_LIST, Lock
 from relax.utils.agentic_obs.config import train_generation_args
 from relax.utils.env import Envs
-from relax.utils.rl_train_trace import dispatch_training
 from relax.utils.utils import get_ray_accelerator_kwargs
 
 
@@ -240,9 +239,10 @@ class RayTrainGroup:
 
         self._actor_handlers = []
 
-    def async_train(self, rollout_id):
+    def async_train(self, rollout_id: int, *, trace_headers: Optional[dict[str, str]] = None) -> list:
         """Do one rollout training."""
-        return dispatch_training(self, "train", rollout_id)
+        kwargs = {"trace_headers": trace_headers} if trace_headers else {}
+        return [actor.train.remote(rollout_id, **kwargs) for actor in self._actor_handlers]
 
     def async_compute_ref_log_prob(self, rollout_id):
         """Compute reference log prob for routing replay."""
@@ -252,13 +252,15 @@ class RayTrainGroup:
         """Compute actor log prob for routing replay."""
         return [actor.compute_actor_log_prob.remote(rollout_id) for actor in self._actor_handlers]
 
-    def train_fully_async(self, rollout_id):
+    def train_fully_async(self, rollout_id: int, *, trace_headers: Optional[dict[str, str]] = None) -> list:
         """Do one rollout training without ref log prob computation."""
-        return dispatch_training(self, "train_async", rollout_id)
+        kwargs = {"trace_headers": trace_headers} if trace_headers else {}
+        return [actor.train_async.remote(rollout_id, **kwargs) for actor in self._actor_handlers]
 
-    def train_hybrid(self, rollout_id):
+    def train_hybrid(self, rollout_id: int, *, trace_headers: Optional[dict[str, str]] = None) -> list:
         """Hybrid mode: actor handles ref/actor_fwd/adv internally."""
-        return dispatch_training(self, "train_hybrid", rollout_id)
+        kwargs = {"trace_headers": trace_headers} if trace_headers else {}
+        return [actor.train_hybrid.remote(rollout_id, **kwargs) for actor in self._actor_handlers]
 
     def save_model(self, rollout_id, force_sync=False):
         """Save actor model."""

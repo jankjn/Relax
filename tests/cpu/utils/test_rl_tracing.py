@@ -1381,42 +1381,181 @@ def test_generation_context_resets_after_failure(run):
     assert spans(root, "rl.rollout.sample")[0]["status"]["code"] == 2
 
 
-def test_dispatch_preserves_async_refs_errors_and_backend_arguments(run, monkeypatch):
-    from concurrent.futures import Future
-
-    from relax.utils.rl_train_trace import dispatch_training
+@pytest.mark.parametrize(
+    "method,worker_method",
+    [("async_train", "train"), ("train_hybrid", "train_hybrid"), ("train_fully_async", "train_async")],
+)
+def test_train_group_preserves_refs_and_forwards_explicit_headers(run, method, worker_method):
+    from relax.distributed.ray.actor_group import RayTrainGroup
 
     args, root = run
-    futures = [Future(), Future()]
-    refs = [SimpleNamespace(future=lambda future=future: future) for future in futures]
-    calls = []
+    refs, calls = [object(), object()], []
 
     def submit(index, step, **kwargs):
         calls.append((step, kwargs))
         return refs[index]
 
-    group = SimpleNamespace(
-        args=args,
-        role="critic",
-        _actor_handlers=[SimpleNamespace(train=SimpleNamespace(remote=partial(submit, i))) for i in range(2)],
-    )
-    assert dispatch_training(group, "train", 3) == refs
-    assert calls[0] == calls[1] and "traceparent" in calls[0][1]["trace_headers"]
-    futures[0].set_exception(ValueError("rank 0 failed"))
-    assert not spans(root)
-    futures[1].set_result(None)
-    (parent,) = spans(root, "rl.critic.train_step")
-    assert parent["status"]["code"] == 2
-    assert "rl.parallel.global.world_size" not in attrs(parent)
-    assert "rank 0 failed" in parent["status"]["message"]
+    group = object.__new__(RayTrainGroup)
+    group.args = args
+    group._actor_handlers = [
+        SimpleNamespace(**{worker_method: SimpleNamespace(remote=partial(submit, index))}) for index in range(2)
+    ]
+    headers = {"traceparent": "00-" + "1" * 32 + "-" + "2" * 16 + "-01"}
+    call = getattr(group, method)
+    assert call(3, trace_headers=headers) == refs
+    assert calls == [(3, {"trace_headers": headers})] * 2
+    assert call(4) == refs
+    assert calls[-2:] == [(4, {})] * 2
     args.train_backend = "fsdp"
-    assert dispatch_training(group, "train", 4) == refs
-    assert calls[-2:] == [(4, {}), (4, {})]
-    args.train_backend = "megatron"
-    monkeypatch.setenv("RL_LENS_ENABLED", "0")
-    assert dispatch_training(group, "train", 5) == refs
-    assert calls[-2:] == [(5, {}), (5, {})]
-    assert len(spans(root)) == 1
+    assert call(5, trace_headers=headers) == refs
+    assert calls[-2:] == [(5, {"trace_headers": headers})] * 2
+    assert not spans(root)
+
+
+@pytest.mark.parametrize("mode", ["colocate", "hybrid", "async", "error", "fsdp", "disabled", "warmup"])
+def test_actor_component_owns_train_step_and_wait_boundary(run, monkeypatch, mode):
+    from relax.components.actor import Actor
+    from relax.distributed.ray.actor_group import RayTrainGroup
+
+    args, root = run
+    args.num_critic_only_steps = int(mode == "warmup")
+    args.hybrid = mode == "hybrid"
+    args.fully_async = mode in ("async", "error")
+    args.train_backend = "fsdp" if mode == "fsdp" else "megatron"
+    if mode == "disabled":
+        monkeypatch.setenv("RL_LENS_ENABLED", "0")
+    tracing.set_process_role("actor_service", group="actor")
+    refs, calls, waited, checkpoints = [object()], [], [], []
+    failure = ValueError("worker failed")
+
+    def submit(method, step, **kwargs):
+        calls.append((method, step, kwargs))
+        return refs[0]
+
+    group = object.__new__(RayTrainGroup)
+    group.args = args
+    group._actor_handlers = [
+        SimpleNamespace(
+            **{
+                name: SimpleNamespace(remote=partial(submit, name))
+                for name in ("train", "train_hybrid", "train_async")
+            }
+        )
+    ]
+    cls = next(cls for cls in Actor.func_or_class.__mro__ if "_execute_training" in cls.__dict__)
+    component = object.__new__(cls)
+    component.config, component.step, component.actor_model = args, 0, group
+    component._maybe_save_model = lambda: checkpoints.append(tracing.current_stage())
+
+    def wait(result):
+        assert result == refs
+        waited.append(result)
+        assert not spans(root, "rl.actor.train_step")
+        if mode == "error":
+            raise failure
+
+    monkeypatch.setattr("ray.get", wait)
+    with pytest.raises(ValueError) if mode == "error" else nullcontext():
+        assert component._execute_training() is (mode != "warmup")
+    records = spans(root, "rl.actor.train_step")
+    if mode == "warmup":
+        assert not calls and not waited and not records
+        return
+    expected_method = "train_hybrid" if mode == "hybrid" else "train_async" if args.fully_async else "train"
+    assert calls[0][:2] == (expected_method, 0)
+    assert len(waited) == 1
+    assert checkpoints == ([None] if mode == "async" else [])
+    if mode == "disabled":
+        assert calls[0][2] == {} and not records
+        return
+    (record,) = records
+    headers = calls[0][2]["trace_headers"]
+    assert headers["traceparent"].split("-")[1:3] == [record["traceId"], record["spanId"]]
+    assert attrs(record)["rl.process.role"] == "actor_service"
+    assert "rl.backend.name" not in attrs(record)
+    assert "rl.execution.side" not in attrs(record)
+    assert attrs(record)["rl.step.id"] == "0"
+    assert record.get("status", {}).get("code", 0) == (2 if mode == "error" else 0)
+    assert tracing.current_stage() is None
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_fsdp_training_accepts_headers_without_creating_rank_spans(run, fails):
+    from relax.backends.fsdp.actor import FSDPTrainRayActor
+
+    args, root = run
+    args.loss_type, args.generation_task = "sft", "i2i"
+    calls = []
+    failure = ValueError("FSDP training failed")
+
+    def train(step):
+        calls.append(step)
+        assert tracing.current_stage() is dispatch
+        if fails:
+            raise failure
+        return "trained"
+
+    worker = object.__new__(FSDPTrainRayActor)
+    worker.args, worker.sft = args, SimpleNamespace(train=train)
+    with tracing.stages.train_step("actor", step=3) as dispatch:
+        for kwargs in ({}, {"trace_headers": dispatch.headers()}):
+            if fails:
+                with pytest.raises(ValueError) as raised:
+                    worker.train(3, **kwargs)
+                assert raised.value is failure
+            else:
+                assert worker.train(3, **kwargs) == "trained"
+        assert tracing.current_stage() is dispatch
+    assert not spans(root, "rl.actor.train_rank")
+    assert calls == [3, 3]
+
+
+@pytest.mark.parametrize("outcome", ["success", "error", "fire-and-forget"])
+def test_critic_component_traces_only_awaited_training(run, monkeypatch, outcome):
+    from unittest.mock import Mock
+
+    from relax.components.critic import Critic
+    from relax.distributed.ray.actor_group import RayTrainGroup
+
+    args, root = run
+    args.advantage_estimator = "grpo" if outcome == "fire-and-forget" else "ppo"
+    args.num_rollout, args.num_critic_only_steps = 1, 0
+    tracing.set_process_role("critic_service", group="critic")
+    refs, calls = [object()], []
+
+    def submit(step, **kwargs):
+        calls.append((step, kwargs))
+        return refs[0]
+
+    group = object.__new__(RayTrainGroup)
+    group.args = args
+    group._actor_handlers = [SimpleNamespace(train=SimpleNamespace(remote=submit))]
+    cls = next(cls for cls in Critic.func_or_class.__mro__ if "train" in cls.__dict__)
+    component = object.__new__(cls)
+    component.config, component.step, component.critic_model = args, 0, group
+    component._wait_for_rollout_data, component.healthy = Mock(), Mock()
+
+    def wait(result):
+        assert result == refs
+        if outcome == "error":
+            raise ValueError("critic failed")
+
+    get = Mock(side_effect=wait)
+    monkeypatch.setattr("ray.get", get)
+    with pytest.raises(ValueError, match="critic failed") if outcome == "error" else nullcontext():
+        component.train()
+    records = spans(root, "rl.critic.train_step")
+    if outcome == "fire-and-forget":
+        assert calls == [(0, {})] and not records
+        get.assert_not_called()
+    else:
+        (record,) = records
+        assert calls[0][1]["trace_headers"]["traceparent"].split("-")[1:3] == [record["traceId"], record["spanId"]]
+        assert attrs(record)["rl.process.role"] == "critic_service"
+        assert "rl.execution.side" not in attrs(record)
+        assert record.get("status", {}).get("code", 0) == (2 if outcome == "error" else 0)
+        component._wait_for_rollout_data.assert_called_once()
+    assert component.step == (0 if outcome == "error" else 1)
 
 
 @pytest.mark.parametrize("delegated", [False, True], ids=["direct", "hybrid-delegation"])
