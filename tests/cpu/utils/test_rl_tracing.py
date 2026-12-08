@@ -17,12 +17,12 @@ import pytest
 from rl_lens import RLTracer, current_stage, iteration_context
 from rl_lens import tracing as sdk_tracing
 
+from relax.utils.tracing import _advantage as advantage_trace
+from relax.utils.tracing import _decorators as decorators
 from relax.utils.tracing import _runtime as tracing
 from relax.utils.tracing import _sample_data
-from relax.utils.tracing import advantage as advantage_trace
-from relax.utils.tracing import decorators as decorators
+from relax.utils.tracing import _train as train_trace
 from relax.utils.tracing import rollout as hooks
-from relax.utils.tracing import train as train_trace
 
 
 @pytest.fixture
@@ -883,7 +883,7 @@ def test_agent_trace_preserves_branches_attempts_and_cross_step_identity(run):
 
 @pytest.mark.parametrize("fails", [False, True])
 def test_trace_model_train_preserves_calls_outside_training_rpc(run, monkeypatch, fails):
-    from relax.utils.tracing import train as train
+    from relax.utils.tracing import _train as train
 
     _, root = run
     arguments = (3, object(), object(), object(), object(), object())
@@ -917,7 +917,7 @@ def test_trace_model_train_preserves_calls_outside_training_rpc(run, monkeypatch
 def test_trace_model_train_extracts_configured_parameters(run, monkeypatch, call_style):
     import inspect
 
-    from relax.utils.tracing import train as train
+    from relax.utils.tracing import _train as train
 
     args, root = run
     model = [SimpleNamespace(role="critic")]
@@ -951,7 +951,7 @@ def test_trace_model_train_extracts_configured_parameters(run, monkeypatch, call
 
 
 def test_megatron_process_topology_reaches_rank_phase_and_direct_spans(run, monkeypatch, run_train):
-    from relax.utils.tracing import train as train
+    from relax.utils.tracing import _train as train
 
     args, root = run
     args.advantage_estimator = "grpo"
@@ -1023,7 +1023,7 @@ def test_megatron_process_topology_reaches_rank_phase_and_direct_spans(run, monk
 def test_actor_train_records_update_membership_from_cpu_identities(run, monkeypatch, identity_kind, run_train):
     import torch
 
-    from relax.utils.tracing import train as train
+    from relax.utils.tracing import _train as train
     from scripts.tools.validate_rl_traces import validate
 
     args, root = run
@@ -1097,7 +1097,7 @@ def test_actor_train_records_update_membership_from_cpu_identities(run, monkeypa
 
 @pytest.mark.parametrize("fails", [False, True])
 def test_critic_train_records_only_timing(run, monkeypatch, fails, run_train):
-    from relax.utils.tracing import train as train
+    from relax.utils.tracing import _train as train
 
     args, root = run
     failure = RuntimeError("critic failed")
@@ -1135,7 +1135,7 @@ def test_critic_train_records_only_timing(run, monkeypatch, fails, run_train):
 def test_actor_train_preserves_update_when_identity_capture_fails(run, monkeypatch, run_train):
     import torch
 
-    from relax.utils.tracing import train as train
+    from relax.utils.tracing import _train as train
 
     args, root = run
     args.advantage_estimator = "grpo"
@@ -1171,7 +1171,7 @@ def test_actor_train_preserves_update_when_identity_capture_fails(run, monkeypat
 
 
 def test_checkpoint_failure_preserves_finished_training_without_changing_exception(run, monkeypatch, run_train):
-    from relax.utils.tracing import train as train
+    from relax.utils.tracing import _train as train
 
     args, root = run
     args.advantage_estimator = "grpo"
@@ -1709,7 +1709,7 @@ def test_critic_component_traces_only_awaited_training(run, monkeypatch, outcome
 @pytest.mark.parametrize("delegated", [False, True], ids=["direct", "hybrid-delegation"])
 @pytest.mark.parametrize("collapse", [False, True], ids=["nested", "collapsed"])
 def test_rank_weight_sync_preserves_publication_and_independent_startup(run, delegated, collapse):
-    from relax.utils.tracing import train as train
+    from relax.utils.tracing import _train as train
     from scripts.tools.validate_rl_traces import validate
 
     args, root = run
@@ -1897,7 +1897,7 @@ def test_megatron_advantage_ends_after_results_without_waiting_for_rpc(megatron_
 
     import torch
 
-    from relax.utils.tracing import train as train
+    from relax.utils.tracing import _train as train
 
     args, root, loss, data = megatron_advantage
     pending = Future()
@@ -1978,7 +1978,7 @@ def test_deferred_advantage_results_drain_before_process_exporter_shutdown(run):
             """
 import time
 from concurrent.futures import Future
-from relax.utils.tracing import advantage as advantage_trace
+from relax.utils.tracing import _advantage as advantage_trace
 from relax.utils.tracing import stages
 
 # The reader may exist before the OTel provider is initialized.
@@ -2002,7 +2002,7 @@ advantage_trace.record_megatron_advantage_results(span, None, {})
 
 
 def test_async_training_starts_at_train_call_not_rpc_entry(run, monkeypatch, run_train):
-    from relax.utils.tracing import train as train
+    from relax.utils.tracing import _train as train
 
     args, root = run
     args.advantage_estimator = "grpo"
@@ -2649,7 +2649,7 @@ def test_native_megatron_step_inherits_rank_local_training_window(run, monkeypat
     from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
     from relax.backends.megatron import telemetry
-    from relax.utils.tracing import train as train
+    from relax.utils.tracing import _train as train
 
     args, root = run
     args.advantage_estimator = "grpo"
