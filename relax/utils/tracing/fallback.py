@@ -68,7 +68,7 @@ class _Stages:
     rollout_step = rollout_generate = rollout_sample = agent_run = staticmethod(_span)
     reward_score = data_filter = data_transfer = staticmethod(_span)
     log_probs = advantage_compute = staticmethod(_span)
-    train_step = train_rank = train = staticmethod(_span)
+    actor_step = train_step = train_rank = train = staticmethod(_span)
     weight_sync = actor_publish_weights = staticmethod(_span)
 
 

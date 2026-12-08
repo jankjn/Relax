@@ -74,7 +74,7 @@ for record in [advantage.record_megatron_advantage_results, advantage.record_cpu
                advantage.record_custom_advantage_results]:
     record(object(), object(), object())
 
-for name in ["rollout_step", "rollout_generate", "rollout_sample", "agent_run", "reward_score",
+for name in ["actor_step", "rollout_step", "rollout_generate", "rollout_sample", "agent_run", "reward_score",
              "data_filter", "data_transfer", "log_probs", "advantage_compute", "train_step",
              "train_rank", "train", "weight_sync", "actor_publish_weights"]:
     with getattr(tracing.stages, name)(step=3) as span:

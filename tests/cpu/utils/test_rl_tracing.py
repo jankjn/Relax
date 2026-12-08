@@ -1621,6 +1621,93 @@ def test_actor_component_owns_train_step_and_wait_boundary(run, monkeypatch, mod
     assert tracing.current_stage() is None
 
 
+@pytest.mark.parametrize("entry", ["background", "manual"])
+@pytest.mark.parametrize("failure_at", [None, "train", "cleanup"])
+def test_actor_step_covers_readiness_training_and_cleanup(run, monkeypatch, entry, failure_at):
+    import threading
+
+    from relax.components.actor import Actor
+
+    args, root = run
+    args.num_critic_only_steps = 0
+    args.num_rollout = 1
+    args.hybrid = args.fully_async = args.debug_train_only = False
+    args.colocate = True
+    args.offload_rollout = False
+    tracing.set_process_role("actor_service", group="actor")
+    cls = next(cls for cls in Actor.func_or_class.__mro__ if "_execute_training" in cls.__dict__)
+    component = object.__new__(cls)
+    component.config, component.step = args, 0
+    component._stop_event, component._lock = threading.Event(), threading.RLock()
+    component._logger_instance = None
+    component._peer_barrier = None
+    refs, waits, cleared = [object()], [], []
+    failure = ValueError("actor step failed")
+
+    async def partitions():
+        waits.append(tracing.current_stage())
+        assert waits[-1].name == ("relax.actor.wait_rollout" if entry == "background" else "rl.actor.step")
+        if entry == "background" and len(waits) == 1:
+            return []
+        return ["train_0"]
+
+    async def clear_partition(partition_id):
+        assert tracing.current_stage().name == "rl.actor.step"
+        assert len(spans(root, "rl.actor.train_step")) == 1
+        assert not spans(root, "rl.actor.step")
+        if failure_at == "cleanup":
+            raise failure
+        cleared.append(partition_id)
+
+    def submit(step, **kwargs):
+        assert tracing.current_stage().name == "rl.actor.train_step"
+        return refs
+
+    def report_error(*args):
+        assert tracing.current_stage() is None
+        assert spans(root, "rl.actor.step")[0]["status"]["code"] == 2
+
+    def wait(result, **kwargs):
+        if result is refs and failure_at == "train":
+            raise failure
+
+    monkeypatch.setattr("relax.components.actor.time.sleep", lambda seconds: None)
+    component.actor_model = SimpleNamespace(async_train=submit)
+    component.data_system_client = SimpleNamespace(
+        async_get_partition_list=partitions, async_clear_partition=clear_partition
+    )
+    component.healthy = SimpleNamespace(
+        update_heartbeat=SimpleNamespace(remote=lambda *args: None),
+        report_error=SimpleNamespace(remote=report_error),
+    )
+    monkeypatch.setattr("ray.get", wait)
+    if entry == "background":
+        with pytest.raises(ValueError, match="actor step failed") if failure_at else nullcontext():
+            component._background_run()
+        assert len(waits) == 2 and waits[0] is waits[1]
+        assert component.step == (0 if failure_at else 1)
+    else:
+        result = component.train(step=0)
+        assert result["success"] is (failure_at is None)
+        if failure_at:
+            assert result["error"] == str(failure)
+
+    (outer,) = spans(root, "rl.actor.step")
+    (inner,) = spans(root, "rl.actor.train_step")
+    assert inner["parentSpanId"] == outer["spanId"]
+    assert inner["traceId"] == outer["traceId"]
+    readiness = spans(root, "relax.actor.wait_rollout")
+    assert len(readiness) == (1 if entry == "background" else 0)
+    for record in readiness:
+        assert record["parentSpanId"] == outer["spanId"]
+        assert record["traceId"] == outer["traceId"]
+        assert attrs(record)["rl.step.id"] == "0"
+    assert attrs(outer)["rl.step.id"] == "0"
+    assert outer.get("status", {}).get("code", 0) == (2 if failure_at and entry == "background" else 0)
+    assert cleared == ([] if failure_at else ["train_0"])
+    assert tracing.current_stage() is None
+
+
 @pytest.mark.parametrize("fails", [False, True])
 def test_fsdp_training_accepts_headers_without_creating_rank_spans(run, fails):
     from relax.backends.fsdp.actor import FSDPTrainRayActor

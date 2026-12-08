@@ -22,7 +22,7 @@ from relax.engine.sft.runtime import (
 from relax.utils.async_utils import run
 from relax.utils.opd.opd_utils import set_managed_opd_teacher_on_train_group
 from relax.utils.tq.lifecycle import attach_tq_client
-from relax.utils.tracing import stages
+from relax.utils.tracing import stage, stages, traced
 from relax.utils.tracing.service import trace_service_init
 from relax.utils.training.intervals import should_save_checkpoint
 
@@ -193,28 +193,33 @@ class Actor(Base):
                     self._logger.info("All training steps finished")
                     break
 
-                if not self.config.fully_async and self.config.colocate and not self.config.debug_train_only:
-                    if not self._wait_for_rollout_data():
-                        continue
+                with stages.actor_step(step=local_step):
+                    if not self.config.fully_async and self.config.colocate and not self.config.debug_train_only:
+                        with stage("relax.actor.wait_rollout", step=local_step):
+                            while not self._stop_event.is_set():
+                                if self._wait_for_rollout_data():
+                                    break
+                            if self._stop_event.is_set():
+                                break
 
-                self._logger.info(f"Actor training step {local_step}/{self.config.num_rollout}")
-                did_train = self._execute_training()
+                    self._logger.info(f"Actor training step {local_step}/{self.config.num_rollout}")
+                    did_train = self._execute_training()
 
-                self._logger.info(f"Actor training completed step {local_step}/{self.config.num_rollout}")
+                    self._logger.info(f"Actor training completed step {local_step}/{self.config.num_rollout}")
 
-                if did_train:
-                    for partition_id in sft_partition_ids(self.config, local_step):
-                        run(self.data_system_client.async_clear_partition(partition_id=partition_id))
-                    self._logger.info(f"Actor cleared data for step {local_step}/{self.config.num_rollout}")
+                    if did_train:
+                        for partition_id in sft_partition_ids(self.config, local_step):
+                            run(self.data_system_client.async_clear_partition(partition_id=partition_id))
+                        self._logger.info(f"Actor cleared data for step {local_step}/{self.config.num_rollout}")
 
-                try:
-                    self.healthy.update_heartbeat.remote("actor", local_step + 1)
-                except Exception:
-                    pass
+                    try:
+                        self.healthy.update_heartbeat.remote("actor", local_step + 1)
+                    except Exception:
+                        pass
 
-                # increment step with lock
-                with self._lock:
-                    self.step += 1
+                    # increment step with lock
+                    with self._lock:
+                        self.step += 1
 
         except Exception as e:
             error_msg = f"Actor training failed at step {self.step}: {type(e).__name__}: {str(e)}"
@@ -237,11 +242,12 @@ class Actor(Base):
             raise RuntimeError("Actor stopped before all training steps finished")
 
     def _wait_for_rollout_data(self) -> bool:
-        """Wait for rollout data to be ready in async colocate mode.
+        """Check rollout partitions once, then wait for colocate barriers if
+        ready.
 
         Returns:
             True if data is ready and training can proceed,
-            False if should continue waiting (caller should skip this iteration)
+            False after a one-second delay if partitions are missing (caller should retry)
         """
         partition_list = run(self.data_system_client.async_get_partition_list())
         if not partition_list or not all(
@@ -322,6 +328,7 @@ class Actor(Base):
         if should_save_checkpoint(self.config, self.step + 1):
             self.actor_model.save_model(self.step, force_sync=self.step + 1 == self.config.num_rollout)
 
+    @traced(stages.actor_step, step="step")
     def train(self, step: int, clear_data: bool = True) -> Dict[str, Any]:
         """Execute a single training step (for external control).
 
