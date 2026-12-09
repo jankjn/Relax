@@ -315,9 +315,6 @@ class AgenticResidentPipeline:
         """Generate one rollout step while resident Group refs may cross
         steps."""
 
-        return await self._run_step(rollout_id)
-
-    async def _run_step(self, rollout_id: int) -> RolloutFnTrainOutput:
         started_at = time.monotonic()
         await start_sglang_profile(self.args, rollout_id)
         profile_stopped = False

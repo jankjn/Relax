@@ -639,7 +639,18 @@ def test_resident_task_keeps_call_context_across_steps_and_failure(tmp_path, rol
 
     args = _obs_args(tmp_path, use_agentic_rollout=True, dynamic_sampling_filter_path="custom.filter")
     initialize_run(args)
-    pipeline = object.__new__(rollout_module.AgenticResidentPipeline)
+    pipeline = _obs_pipeline(rollout_module, args)
+    args.fully_async = False
+    args.debug_rollout_only = False
+    pipeline.prepare_domain.open_step = lambda **kwargs: None
+    pipeline.runtime_domain.teacher_routing_enabled = False
+    pipeline.runtime_domain.resident_group_count = 0
+    pipeline.runtime_domain.interrupted_group_ids = ()
+    pipeline.transfer_domain.total_debt = 0
+    pipeline.reward_domain = SimpleNamespace(collect_metrics=lambda: {})
+    pipeline._finish_step_progress = lambda context: None
+    monkeypatch.setattr(rollout_module, "start_sglang_profile", AsyncMock())
+    monkeypatch.setattr(rollout_module, "stop_sglang_profile", AsyncMock())
 
     @trace_filter_function
     def accept(args, values):
@@ -657,16 +668,20 @@ def test_resident_task_keeps_call_context_across_steps_and_failure(tmp_path, rol
                 call_dynamic_filter(group_filter, [])
                 filtered.set()
 
-        async def body(step):
-            if step == 0:
-                return asyncio.create_task(group())
+        task = None
+
+        async def body(context):
+            nonlocal task
+            if context.rollout_id == 0:
+                task = asyncio.create_task(group())
+                return SimpleNamespace(samples=[], metrics={})
             resume.set()
             await filtered.wait()
             raise RuntimeError("step failed")
 
-        monkeypatch.setattr(pipeline, "_run_step", body)
+        monkeypatch.setattr(pipeline, "_run_rollout_step", body)
         with stages.rollout_generate(step=0):
-            task = await pipeline.run_step(0)
+            await pipeline.run_step(0)
         with (
             pytest.raises(RuntimeError, match="step failed"),
             stages.rollout_generate(step=1),
@@ -676,6 +691,7 @@ def test_resident_task_keeps_call_context_across_steps_and_failure(tmp_path, rol
         await task
 
     asyncio.run(scenario())
+    pipeline._stage_recorder.close()
     flush()
     records = [
         span

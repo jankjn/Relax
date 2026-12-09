@@ -21,7 +21,6 @@ import pytest
 import yaml
 
 from relax.utils.agentic_obs.run_hooks import RunRecorder
-from relax.utils.tracing import service as lifecycle
 
 
 ROOT = Path(__file__).resolve().parents[3]
@@ -31,7 +30,6 @@ def _load_definitions(path, names, namespace):
     # These orchestration functions only need mocked service APIs. Avoid importing
     # CUDA/Megatron dependencies just to exercise their actual control flow.
     namespace.setdefault("Callable", Callable)
-    namespace.setdefault("lifecycle", lifecycle)
     tree = ast.parse((ROOT / path).read_text())
     tree.body = [
         node for node in tree.body if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name in names
@@ -326,7 +324,6 @@ def _service_phase(fully_async, *, phase=_FakePhase.DEPLOY, serve_dict=None, rem
     wanted = {"_run_service_phase", "_abort_service_phase"}
     methods = [node for node in cls.body if isinstance(node, ast.FunctionDef) and node.name in wanted]
     namespace = {
-        "lifecycle": lifecycle,
         "concurrent": SimpleNamespace(futures=concurrent.futures),
         "threading": threading,
         "logger": Mock(),
