@@ -113,7 +113,6 @@ class SessionTrace:
             purpose=purpose,
             parent=None,
             parent_headers=spec.trace_headers,
-            attributes={"rl.model.version": None},
         )
         self.agent_span = stages.agent_run(
             agent_name=self._args.agent_command,
