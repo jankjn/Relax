@@ -13,7 +13,7 @@ import time
 from argparse import Namespace
 from collections import deque
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from enum import Enum, auto
 from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, Dict, Optional, Tuple, cast
@@ -2520,7 +2520,6 @@ class AgenticSessionShard:
             input_payload=session_input.input_payload,
             sampling_params=session.session_sampling_params,
         )
-        session_input = replace(session_input, trace_headers=session.trace.headers())
         process = self._agent_launcher.start_agent(session_input)
         if session.observation is not None:
             log_path = self._trajectory_recorder.session_log_path(session.session_id)
