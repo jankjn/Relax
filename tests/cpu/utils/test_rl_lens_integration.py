@@ -17,6 +17,7 @@ from rl_lens import RLTracer, TraceConfig, get_runtime_envs
 from rl_lens import tracing as sdk_tracing
 
 from relax.utils.tracing import _runtime as tracing
+from relax.utils.types import Sample
 
 
 @pytest.fixture(autouse=True)
@@ -230,7 +231,7 @@ def test_disabled_stage_preserves_business_exception(monkeypatch, enabled, sdk_d
     assert raised.value is failure
 
 
-def test_generation_reward_hooks_preserve_sample_source(monkeypatch, tmp_path):
+def test_sample_reward_hooks_preserve_identity(monkeypatch, tmp_path):
     from relax.utils.tracing import decorators as decorators
     from relax.utils.tracing import rollout as hooks
 
@@ -238,9 +239,9 @@ def test_generation_reward_hooks_preserve_sample_source(monkeypatch, tmp_path):
     monkeypatch.setenv("RL_LENS_EXPORTER", "file")
     args = Namespace(hf_checkpoint="models/policy", rm_type="math", custom_rm_path=None, reward_key=None)
     tracing.initialize_run(args)
-    value = SimpleNamespace(metadata={}, sample_export_id=-1)
+    value = Sample(index=7)
 
-    @hooks.trace_generation
+    @hooks.trace_rollout_sample(args_arg="args", sample_arg="sample")
     async def generate(state, args, sample):
         return sample
 
@@ -260,7 +261,9 @@ def test_generation_reward_hooks_preserve_sample_source(monkeypatch, tmp_path):
     score = next(record for record in records if record["name"] == "rl.reward.score")
     assert not score.get("links")
     assert all(record["name"] != "rl.reward.batch" for record in records)
-    assert value.metadata["_rl_source"]["span_id"] == sample["spanId"]
+    assert sample["attributes"]["rl.sample.id"] == str(value.index)
+    assert "_rl_sample_id" not in value.metadata
+    assert "_rl_source" not in value.metadata
     assert sample["attributes"]["rl.model.name"] == "policy"
     assert sample["attributes"]["rl.step.id"] == 0
     assert "rl.reward.name" not in score["attributes"]
@@ -326,27 +329,30 @@ def test_training_rpc_preserves_role_and_propagates_parent(monkeypatch, tmp_path
     assert rank["traceId"] == dispatch["traceId"]
 
 
-def test_sample_continuation_keeps_memberships_across_numeric_steps(monkeypatch, tmp_path):
-    from relax.utils.tracing._rollout_sample import _admit_sample as admit_sample
+def test_sample_calls_use_their_numeric_step_and_parent(monkeypatch, tmp_path):
+    from relax.utils.tracing.rollout import trace_rollout_sample
 
     monkeypatch.setenv("RL_LENS_ENABLED", "true")
     monkeypatch.setenv("RL_LENS_EXPORTER", "file")
     args = Namespace()
     tracing.initialize_run(args)
-    value = SimpleNamespace(metadata={}, status=SimpleNamespace(name="ABORTED"), sample_export_id=0)
-    with tracing.iteration_context(0), RLTracer().rollout_generate(step=0) as first:
-        observation = admit_sample(args, value, first)
-        assert observation is not None
-        observation.finish(value, [value], None)
-        assert observation.span.span.is_recording()
-    value.status = SimpleNamespace(name="COMPLETED")
-    with tracing.iteration_context(1), RLTracer().rollout_generate(step=1) as second:
-        assert admit_sample(args, value, second) is observation
-        observation.finish(value, [value], None)
-    sample = next(
+    value = Sample(index=0, status=Sample.Status.ABORTED, sample_export_id=0)
+
+    @trace_rollout_sample(args_arg="args", sample_arg="value")
+    async def process(args, value):
+        return value
+
+    parents = []
+    for step in (0, 1):
+        with tracing.iteration_context(step), RLTracer().rollout_generate(step=step) as parent:
+            parents.append(f"{parent.span.get_span_context().span_id:016x}")
+            assert asyncio.run(process(args, value)) is value
+    samples = [
         row for row in read_spans(tmp_path / "rl-lens-traces" / tracing.run_id()) if row["name"] == "rl.rollout.sample"
-    )
-    memberships = json.loads(sample["attributes"]["rl.sample.memberships"])
-    assert [item["step_id"] for item in memberships] == [0, 1]
-    assert [item["iteration_index"] for item in memberships] == [0, 1]
-    assert "rl.step.id" not in sample["attributes"]
+    ]
+    assert len(samples) == 2
+    assert [row["attributes"]["rl.step.id"] for row in samples] == [0, 1]
+    assert [row["parentSpanId"] for row in samples] == parents
+    assert {row["attributes"]["rl.sample.id"] for row in samples} == {"0"}
+    assert "_rl_sample_id" not in value.metadata
+    assert all("rl.sample.memberships" not in row["attributes"] for row in samples)

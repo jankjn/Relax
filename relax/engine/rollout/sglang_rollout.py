@@ -65,16 +65,9 @@ from relax.utils.score_centering import (
     score_centering_enabled,
 )
 from relax.utils.timer import Timer
-from relax.utils.tracing import enabled as rl_tracing_enabled
 from relax.utils.tracing import inference_headers, trace_iteration
 from relax.utils.tracing.decorators import trace_filter_function
-from relax.utils.tracing.rollout import (
-    generation_batch,
-    seal_generation_batch,
-    trace_generation,
-    trace_generation_window,
-    track_generation_task,
-)
+from relax.utils.tracing.rollout import record_sample_mode, trace_rollout_sample
 from relax.utils.training.eval_config import EvalDatasetConfig
 from relax.utils.training.train_dump_utils import save_debug_rollout_data
 from relax.utils.types import Sample
@@ -226,27 +219,23 @@ class GenerateState(metaclass=SingletonMeta):
             self.last_step_current_deficit = 0
 
     def submit_generate_tasks(self, samples: list[list[Sample]]) -> None:
-        with generation_batch(self.args):
-            max_aborted_count = getattr(self.args, "partial_rollout_max_aborted_count", None)
-            for group in samples:
-                task = track_generation_task(
-                    asyncio.create_task(
-                        generate_and_rm_group(
-                            self.args,
-                            group,
-                            sampling_params=self.sampling_params.copy(),
-                            evaluation=False,
-                        )
-                    ),
+        max_aborted_count = getattr(self.args, "partial_rollout_max_aborted_count", None)
+        for group in samples:
+            task = asyncio.create_task(
+                generate_and_rm_group(
+                    self.args,
                     group,
+                    sampling_params=self.sampling_params.copy(),
+                    evaluation=False,
                 )
-                # If any sample in the group has been aborted >= partial_rollout_max_aborted_count,
-                # mark this task as protected so it won't be aborted again.
-                if max_aborted_count is not None and any(sample.abort_count >= max_aborted_count for sample in group):
-                    self.protected_pendings.add(task)
-                else:
-                    self.pendings.add(task)
-            self.remaining_batch_size += len(samples)
+            )
+            # If any sample in the group has been aborted >= partial_rollout_max_aborted_count,
+            # mark this task as protected so it won't be aborted again.
+            if max_aborted_count is not None and any(sample.abort_count >= max_aborted_count for sample in group):
+                self.protected_pendings.add(task)
+            else:
+                self.pendings.add(task)
+        self.remaining_batch_size += len(samples)
 
 
 async def _run_image_processor(
@@ -676,7 +665,6 @@ async def generate(
     return sample
 
 
-@trace_generation
 async def _dispatch_generate(
     state: "GenerateState",
     args: Namespace,
@@ -700,6 +688,7 @@ async def _dispatch_generate(
             sample.status = Sample.Status.ABORTED
             return sample
         with state.dp_rank_context() as _:
+            record_sample_mode("resume_generate" if sample.response_length > 0 else "generate")
             if custom_generate_func is None:
                 return await generate(args, sample, sampling_params, evaluation=evaluation)
             if "evaluation" in inspect.signature(custom_generate_func).parameters:
@@ -720,6 +709,7 @@ async def _dispatch_generate(
         return sample
 
 
+@trace_rollout_sample(args_arg="args", sample_arg="sample")
 async def generate_and_rm(
     args: Namespace,
     sample: Sample,
@@ -737,8 +727,11 @@ async def generate_and_rm(
         assert sample.response is not None
         if not args.group_rm:
             assert sample.reward is not None
+        record_sample_mode("reuse")
         return sample
 
+    if resume_judge_only:
+        record_sample_mode("resume_reward")
     teacher_routing_enabled = opd.is_teacher_routing_enabled(args, evaluation=evaluation)
     if teacher_routing_enabled and not args.group_rm:
         state.opd_manager.response_stats.admit(sample.response_key, sample.metadata["teacher_id"])
@@ -856,10 +849,7 @@ async def generate_and_rm_group(
             seed = state.group_sampling_seeds[idx]
             current_sampling_params["sampling_seed"] = seed
         tasks.append(
-            track_generation_task(
-                asyncio.create_task(generate_and_rm(args, sample, current_sampling_params, evaluation=evaluation)),
-                [sample],
-            )
+            asyncio.create_task(generate_and_rm(args, sample, current_sampling_params, evaluation=evaluation))
         )
 
     group = await asyncio.gather(*tasks)
@@ -948,11 +938,6 @@ async def abort(args: Namespace, rollout_id: int) -> tuple[list[list[Sample]], l
         done, state.pendings = await asyncio.wait(state.pendings, return_when=asyncio.FIRST_COMPLETED)
 
         if not args.partial_rollout:
-            from relax.utils.tracing.rollout import discard_samples
-
-            for task in done:
-                if not task.cancelled() and task.exception() is None:
-                    discard_samples(task.result())
             continue
 
         # for partial rollout, collect the partial samples into the data buffer
@@ -1410,9 +1395,7 @@ async def _generate_rollout_async(
 EVAL_PROMPT_DATASET = {}
 
 
-@trace_iteration
 async def eval_rollout(args: Namespace, rollout_id: int) -> tuple[RolloutFnEvalOutput, list[list[Sample]]]:
-
     state = GenerateState(args)
     # Increment evaluating counter so that abort() knows to wait for eval to finish.
     # This prevents abort_all from killing in-flight eval requests on SGLang workers.
@@ -1430,7 +1413,6 @@ async def eval_rollout(args: Namespace, rollout_id: int) -> tuple[RolloutFnEvalO
         state.evaluating -= 1
 
 
-@trace_generation_window
 async def eval_rollout_single_dataset(
     args: Namespace, rollout_id: int, dataset_cfg: EvalDatasetConfig
 ) -> dict[str, dict[str, Any]]:
@@ -1445,8 +1427,7 @@ async def eval_rollout_single_dataset(
     global EVAL_PROMPT_DATASET
 
     prepare_model_maybe_update_args(args, completeness="metadata")
-    record_prompt_id = rl_tracing_enabled()
-    cache_key = dataset_cfg.cache_key + (args.hf_checkpoint, args.apply_chat_template, record_prompt_id)
+    cache_key = dataset_cfg.cache_key + (args.hf_checkpoint, args.apply_chat_template)
     if cache_key not in EVAL_PROMPT_DATASET:
         tokenizer = load_tokenizer(args.hf_checkpoint, trust_remote_code=True)
         processor = load_processor(args.hf_checkpoint, trust_remote_code=True)
@@ -1464,8 +1445,6 @@ async def eval_rollout_single_dataset(
             apply_chat_template_kwargs=args.apply_chat_template_kwargs,
             use_audio_in_video=args.use_audio_in_video,
             system_prompt=args.system_prompt,
-            record_prompt_id=record_prompt_id,
-            source_split="eval",
         )
     dataset = EVAL_PROMPT_DATASET[cache_key]
 
@@ -1487,14 +1466,13 @@ async def eval_rollout_single_dataset(
         # group_rm mode: group samples by prompt and use generate_and_rm_group
         # so that the RM can see all responses for the same prompt together.
         tasks = []
-        for _i, prompt_sample in enumerate(dataset.samples):
+        for prompt_sample in dataset.samples:
             group = []
             for j in range(dataset_cfg.n_samples_per_eval_prompt):
                 sample = copy.deepcopy(prompt_sample)
                 sample.index = sample_index
                 sample_index += 1
                 sample.metadata = dataset_cfg.inject_metadata(getattr(sample, "metadata", None))
-                sample.metadata["_rl_group_id"] = f"eval:{dataset_cfg.name}:{rollout_id}:{_i}"
                 sample.generate_function_path = getattr(dataset_cfg, "custom_generate_function_path", None)
                 group.append(sample)
             sampling_params = base_sampling_params
@@ -1502,17 +1480,13 @@ async def eval_rollout_single_dataset(
                 sampling_params = base_sampling_params.copy()
                 sampling_params["sampling_seed"] = args.rollout_seed
             tasks.append(
-                track_generation_task(
-                    asyncio.create_task(
-                        generate_and_rm_group(args, group, sampling_params=sampling_params, evaluation=True)
-                    ),
-                    group,
+                asyncio.create_task(
+                    generate_and_rm_group(args, group, sampling_params=sampling_params, evaluation=True)
                 )
             )
 
         data = []
         do_print = True
-        seal_generation_batch()
         pbar = tqdm(total=len(tasks), desc=f"Eval {dataset_cfg.name}", disable=not do_print)
         for coro in asyncio.as_completed(tasks):
             group = await coro
@@ -1529,30 +1503,25 @@ async def eval_rollout_single_dataset(
         pbar.close()
     else:
         tasks = []
-        for _i, prompt_sample in enumerate(dataset.samples):
+        for prompt_sample in dataset.samples:
             for j in range(dataset_cfg.n_samples_per_eval_prompt):
                 sample = copy.deepcopy(prompt_sample)
                 sample.index = sample_index
                 sample_index += 1
                 sample.metadata = dataset_cfg.inject_metadata(getattr(sample, "metadata", None))
-                sample.metadata["_rl_group_id"] = f"eval:{dataset_cfg.name}:{rollout_id}:{_i}"
                 sample.generate_function_path = getattr(dataset_cfg, "custom_generate_function_path", None)
                 sampling_params = base_sampling_params
                 if args.sglang_enable_deterministic_inference:
                     sampling_params = base_sampling_params.copy()
                     sampling_params["sampling_seed"] = args.rollout_seed + j
                 tasks.append(
-                    track_generation_task(
-                        asyncio.create_task(
-                            generate_and_rm(args, sample, sampling_params=sampling_params, evaluation=True)
-                        ),
-                        [sample],
+                    asyncio.create_task(
+                        generate_and_rm(args, sample, sampling_params=sampling_params, evaluation=True)
                     )
                 )
 
         data = []
         do_print = True
-        seal_generation_batch()
         pbar = tqdm(total=len(tasks), desc=f"Eval {dataset_cfg.name}", disable=not do_print)
         for coro in asyncio.as_completed(tasks):
             sample = await coro

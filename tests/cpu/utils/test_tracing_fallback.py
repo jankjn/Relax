@@ -54,7 +54,7 @@ for decorate in [
     tracing.traced("custom"), tracing.trace_iteration,
     decorators.trace_reward(args_arg="args", sample_arg="samples"),
     decorators.trace_transfer(samples_arg="samples", partition_arg="partition"),
-    decorators.trace_filter_function, rollout.trace_generation, rollout.trace_generation_window,
+    decorators.trace_filter_function, rollout.trace_rollout_sample(args_arg="args", sample_arg="sample"),
     train.trace_log_probs(prefix_arg="prefix"), train.trace_train_rank,
     train.trace_model_train(step_arg="step", model_arg="model"), service.trace_service_init,
 ]:
@@ -62,11 +62,8 @@ for decorate in [
     assert decorate(asynchronous) is asynchronous
 assert asyncio.run(asynchronous(7)) == 7
 
-config, task = object(), object()
-assert rollout.track_generation_task(task, object()) is task
-assert rollout.track_generation_task(task=task, samples=object()) is task
-rollout.seal_generation_batch()
-rollout.discard_samples(object())
+config = object()
+rollout.record_sample_mode("generate")
 train.set_megatron_process_attributes(0, 1)
 train.record_samples(object())
 train.record_optimizer_result(True)
@@ -86,7 +83,7 @@ for name in ["actor_step", "rollout_step", "rollout_generate", "rollout_sample",
         span.end(RuntimeError("ignored"))
 
 for context in [tracing.stage("custom"),
-                tracing.iteration_context(3), rollout.generation_batch(config),
+                tracing.iteration_context(3),
                 train.record_update(config, 0, 0, "actor")]:
     try:
         with context:

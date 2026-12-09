@@ -21,7 +21,7 @@
 | [`agentic.py`](./agentic.py)                                                                | Session 持有的 `SessionTrace`                         |
 | [`service.py`](./service.py)                                                                | 服务生命周期、部署上下文和副本初始化入口              |
 | `_decorators.py`、`_train.py`、`_advantage.py`、`_rollout.py`、`_agentic.py`、`_service.py` | 对应领域的真实采集实现                                |
-| [`_sample_data.py`](./_sample_data.py)、[`_rollout_sample.py`](./_rollout_sample.py)        | 内部样本标识、遍历和普通 rollout sample 状态          |
+| [`_sample_data.py`](./_sample_data.py)                                                      | 内部样本标识和遍历                                    |
 | [`fallback.py`](./fallback.py)                                                              | 缺少 RL Lens 时的全部空实现                           |
 
 公开领域模块只选择实现，不承载采集逻辑。真实实现依赖 `_runtime.py` 和必要的内部 helper，避免通过公开模块绕回自身或形成循环依赖。
@@ -60,6 +60,10 @@ decorator 中的 `step`、`parent_headers` 是被装饰函数的参数名。针�
 - **执行范围内的隐式收集**：模型训练期间，通过 ContextVar 维护当前结果和当前 update；`record_samples`、`record_optimizer_result` 更新该范围的数据，窗口退出后汇总写入 span。
 
 ContextVar 声明靠近所属功能；设置和恢复放在同一执行范围内，并在 `finally` 中恢复。没有对应采集范围时，`record_*` 应直接忽略调用。新采集需求先复用这些边界，不默认增加通用 collector 层。
+
+普通 SGLang rollout 的 `rl.rollout.sample` 覆盖一次 `generate_and_rm()` 调用，返回、报错或中断时都结束。`rl.sample.id` 直接使用 `Sample.index` 的字符串形式；缓存回流创建新的 span，通过相同 ID 关联；`rl.step.id` 表示本次处理轮次。单样本 reward 和 OPD prefill 包含在该范围内，group reward 位于范围外。Agentic 的 Session 生命周期保持独立。
+
+`record_sample_mode()` 在实际分支记录 `generate`（首次生成）、`resume_generate`（policy 续跑）、`resume_reward`（仅恢复 reward）或 `reuse`（复用已完成结果）；未到达这些分支时省略模式。`rl.sample.generation.start_step` 记录首次调用 policy generator 的轮次，包括被中断的尝试。对应内部 metadata 随 Sample 保留，缓存和仅恢复 reward 时不更新；历史未知时省略。partition 分配、surplus 和回 buffer 的决定由外层 rollout 调度负责。
 
 ## span 生命周期与结果写入
 

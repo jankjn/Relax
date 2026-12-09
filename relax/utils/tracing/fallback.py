@@ -100,10 +100,6 @@ def process_role() -> str:
     return "framework"
 
 
-def track_generation_task(task: _T, samples: Any) -> _T:
-    return task
-
-
 initialize_run = record_job_setup = flush = _noop
 set_process_role = set_process_attribute = process_group = _noop
 current_headers = _attributes

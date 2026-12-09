@@ -23,6 +23,7 @@ from relax.utils.tracing import _runtime as tracing
 from relax.utils.tracing import _sample_data
 from relax.utils.tracing import _train as train_trace
 from relax.utils.tracing import rollout as hooks
+from relax.utils.types import Sample
 
 
 @pytest.fixture
@@ -101,8 +102,8 @@ def artifact(span, key):
     return json.loads(attrs(span)[key])
 
 
-def sample():
-    return SimpleNamespace(metadata={}, sample_export_id=-1)
+def sample() -> Sample:
+    return Sample()
 
 
 def test_otlp_roots_links_resources_and_full_inline_data(run, monkeypatch):
@@ -246,7 +247,7 @@ def test_concurrent_reward_iteration_contexts(run):
 def test_generation_finishes_before_reward(run):
     args, root = run
 
-    @hooks.trace_generation
+    @hooks.trace_rollout_sample(args_arg="args", sample_arg="value")
     async def generate(state, args, value):
         return value
 
@@ -265,154 +266,6 @@ def test_generation_finishes_before_reward(run):
     assert not reward_span.get("links")
 
 
-def test_generation_batch_records_128_inputs_without_waiting_for_rewards(run):
-    args, root = run
-
-    async def execute():
-        release_reward = asyncio.Event()
-        all_generated = asyncio.Event()
-        generated = 0
-
-        @hooks.trace_generation
-        async def generate(state, args, value):
-            nonlocal generated
-            value.weight_versions = ["snapshot-1"]
-            generated += 1
-            if generated == 128:
-                all_generated.set()
-            return value
-
-        @decorators.trace_reward(args_arg="args", sample_arg="value")
-        async def reward(args, value):
-            await release_reward.wait()
-            return 0.0
-
-        async def pipeline(value):
-            value = await generate(None, args, value)
-            return await reward(args, value)
-
-        with tracing.iteration_context(0), hooks.generation_batch(args):
-            tasks = []
-            for _ in range(128):
-                value = sample()
-                tasks.append(hooks.track_generation_task(asyncio.create_task(pipeline(value)), [value]))
-        await all_generated.wait()
-        samples = spans(root, "rl.rollout.sample")
-        assert len(samples) == 128
-        assert all(attrs(item)["rl.model.version"] == "snapshot-1" for item in samples)
-        assert not spans(root, "rl.rollout.generate")
-        assert not any(task.done() for task in tasks)
-        release_reward.set()
-        assert await asyncio.gather(*tasks) == [0.0] * 128
-
-    asyncio.run(execute())
-    records = spans(root)
-    assert len(records) == 256
-    rewards = spans(root, "rl.reward.score")
-    samples = spans(root, "rl.rollout.sample")
-    assert all(not item.get("parentSpanId") for item in samples)
-    assert not spans(root, "rl.reward.batch")
-    assert all(not item.get("parentSpanId") and not item.get("links") for item in rewards)
-
-
-@pytest.mark.parametrize("failure", ["before_dispatch", "during_generation", "during_reward", "cancel_before_start"])
-def test_generation_batch_failure_keeps_running_siblings_and_native_end(run, failure):
-    args, root = run
-    original = ValueError(failure)
-
-    async def execute():
-        release = asyncio.Event()
-        started = asyncio.Event()
-        values = [sample(), sample()]
-        children = []
-
-        @hooks.trace_generation
-        async def generate(state, args, value):
-            if value is values[0]:
-                if failure == "during_generation":
-                    raise original
-            else:
-                started.set()
-                await release.wait()
-            return value
-
-        async def pipeline(value):
-            result = await generate(None, args, value)
-            if value is values[0] and failure == "during_reward":
-                raise original
-            return result
-
-        async def group():
-            if failure == "before_dispatch":
-                raise original
-            for value in values:
-                children.append(hooks.track_generation_task(asyncio.create_task(pipeline(value)), [value]))
-            return await asyncio.gather(*children)
-
-        with hooks.generation_batch(args):
-            task = hooks.track_generation_task(asyncio.create_task(group()), values)
-        if failure == "cancel_before_start":
-            task.cancel()
-        with pytest.raises(asyncio.CancelledError if failure == "cancel_before_start" else ValueError):
-            await task
-        if children:
-            await started.wait()
-            assert len(spans(root, "rl.rollout.sample")) == 1, "A failed group must not end a still-generating sibling"
-            release.set()
-            await asyncio.gather(*children, return_exceptions=True)
-        await asyncio.sleep(0)
-
-    asyncio.run(execute())
-    assert not spans(root, "rl.rollout.generate")
-    records = spans(root, "rl.rollout.sample")
-    assert len(records) == 2
-    assert sum(item.get("status", {}).get("code", 0) == 2 for item in records) == (
-        0 if failure == "during_reward" else 2 if failure in ("before_dispatch", "cancel_before_start") else 1
-    )
-
-
-def test_generation_batches_keep_topups_eval_and_cached_members_distinct(run):
-    args, root = run
-    cached = sample()
-    cached.status = SimpleNamespace(name="COMPLETED")
-    cached.metadata["_rl_source"] = {"original": True}
-
-    @hooks.trace_generation
-    async def generate(state, args, value):
-        await asyncio.sleep(0)
-        value.weight_versions = ["snapshot-1"]
-        return value
-
-    async def pipeline(value):
-        if value is cached:
-            return value
-        return await generate(None, args, value)
-
-    @hooks.trace_generation_window
-    async def evaluate(args):
-        tasks = []
-        for _ in range(3):
-            value = sample()
-            tasks.append(hooks.track_generation_task(asyncio.create_task(pipeline(value)), [value]))
-        return await asyncio.gather(*tasks)
-
-    async def execute():
-        tasks = []
-        with tracing.iteration_context(4):
-            # Two real admissions in one iteration, plus a cached-only batch.
-            for size in [2, 1, 0]:
-                with hooks.generation_batch(args):
-                    for value in [cached] + [sample() for _ in range(size)]:
-                        tasks.append(hooks.track_generation_task(asyncio.create_task(pipeline(value)), [value]))
-            tasks.append(asyncio.create_task(evaluate(args)))
-        await asyncio.gather(*tasks)
-
-    asyncio.run(execute())
-    assert not spans(root, "rl.rollout.generate")
-    assert len(spans(root, "rl.rollout.sample")) == 6
-    assert cached.metadata["_rl_source"] == {"original": True}
-
-
 def test_batched_reward_suppresses_nested_spans_and_preserves_sources(run):
     args, root = run
     values = [sample(), sample()]
@@ -427,7 +280,8 @@ def test_batched_reward_suppresses_nested_spans_and_preserves_sources(run):
         return await asyncio.gather(*(reward(args, value) for value in samples))
 
     with tracing.stage("rl.rollout.generate", attributes={"rl.purpose": "evaluation"}) as generation:
-        _sample_data._publish_source(values, generation)
+        for value in values:
+            value.metadata["_rl_source"] = generation.context()
         sources = [dict(value.metadata["_rl_source"]) for value in values]
         assert asyncio.run(batch(args, samples=values)) == [0.0, 1.0]
     records = spans(root)
@@ -492,52 +346,87 @@ def test_batched_reward_records_call_failure_without_waiting_for_siblings(run, f
     assert not spans(root, "rl.reward.batch")
 
 
-def test_sglang_submission_emits_one_generation_batch_with_streaming_rewards(run, monkeypatch):
+@pytest.mark.parametrize("mode", ["generate", "resume_generate", "reuse", "resume_reward", "skipped"])
+def test_sglang_sample_paths_record_mode_and_generation_steps(run, monkeypatch, mode):
     rollout = pytest.importorskip("relax.engine.rollout.sglang_rollout", exc_type=ModuleNotFoundError)
     from relax.utils.types import Sample
 
     args, root = run
+    args.partial_rollout = args.group_rm = False
     args.custom_generate_function_path = None
-    args.group_rm = args.partial_rollout = False
+    value = Sample(index=5, group_index=2, prompt="question", response="")
+    if mode in ("resume_generate", "reuse", "resume_reward"):
+        value.response = "existing"
+        value.response_length = 1
+        value.weight_versions = ["v0"]
+        value.metadata["_rl_generation_start_step"] = 3
+    if mode == "reuse":
+        value.status, value.reward = Sample.Status.COMPLETED, 1.0
+    elif mode in ("resume_generate", "resume_reward"):
+        value.status = Sample.Status.ABORTED
 
-    async def execute():
-        release = asyncio.Event()
-        generated = asyncio.Event()
-        count = 0
-        state = object.__new__(rollout.GenerateState)
-        state.args = args
-        state.sampling_params = {}
-        state.semaphore = asyncio.Semaphore(128)
-        state.dp_rank_context = nullcontext
-        state.reset()
+    def restore(sample):
+        sample.status = Sample.Status.COMPLETED
+        return True
 
-        async def generate(args, sample, params, evaluation=False):
-            nonlocal count
-            sample.status = Sample.Status.COMPLETED
-            sample.weight_versions = ["1"]
-            count += 1
-            if count == 128:
-                generated.set()
-            return sample
+    partial = SimpleNamespace(restore=restore, bind=lambda sample: None, clear=lambda sample: None)
+    state = SimpleNamespace(
+        partial_genrm=partial if mode == "resume_reward" else None,
+        semaphore=asyncio.Semaphore(1),
+        aborted=mode == "skipped",
+        dp_rank_context=nullcontext,
+    )
+    calls = []
 
-        @decorators.trace_reward(args_arg="args", sample_arg="sample")
-        async def reward(args, sample):
-            await release.wait()
-            return 0.0
+    async def generate(args, sample, params, evaluation=False):
+        calls.append("generation")
+        assert tracing.inference_headers()["traceparent"]
+        sample.response += " answer"
+        sample.status = Sample.Status.COMPLETED
+        sample.weight_versions.extend(["v1", "v2", "v1"])
+        return sample
 
-        monkeypatch.setattr(rollout, "GenerateState", lambda args: state)
-        monkeypatch.setattr(rollout, "generate", generate)
-        monkeypatch.setattr(rollout, "async_rm", reward)
-        monkeypatch.setattr(rollout.opd, "is_opd_enabled", lambda *a, **kw: False)
-        state.submit_generate_tasks([[Sample() for _ in range(8)] for _ in range(16)])
-        await generated.wait()
-        assert not spans(root, "rl.rollout.generate")
-        assert len(spans(root, "rl.rollout.sample")) == 128
-        release.set()
-        await asyncio.gather(*state.pendings)
+    @decorators.trace_reward(args_arg="args", sample_arg="sample")
+    async def reward(args, sample, **kwargs):
+        calls.append("reward")
+        return 1.0
 
-    asyncio.run(execute())
-    assert not spans(root, "rl.rollout.generate")
+    monkeypatch.setattr(rollout, "GenerateState", lambda args: state)
+    monkeypatch.setattr(rollout, "generate", generate)
+    monkeypatch.setattr(rollout, "async_rm", reward)
+    monkeypatch.setattr(rollout.opd, "is_opd_enabled", lambda *a, **kw: False)
+    monkeypatch.setattr(rollout.opd, "is_teacher_routing_enabled", lambda *a, **kw: False)
+    with tracing.iteration_context(7), rollout_scope(args, 7) as parent:
+        assert asyncio.run(rollout.generate_and_rm(args, value, {})) is value
+    (record,) = spans(root, "rl.rollout.sample")
+    assert record["parentSpanId"] == parent.span.get_span_context().span_id.to_bytes(8, "big").hex()
+    assert attrs(record)["rl.sample.id"] == str(value.index)
+    assert "_rl_sample_id" not in value.metadata
+    if mode == "skipped":
+        assert "rl.sample.mode" not in attrs(record)
+    else:
+        assert attrs(record)["rl.sample.mode"] == mode
+    assert attrs(record)["rl.step.id"] == "7"
+    assert "rl.model.version" not in attrs(record)
+    if mode == "skipped":
+        assert "rl.model.versions" not in attrs(record)
+    else:
+        expected_versions = [] if mode == "generate" else ["v0"]
+        if mode in ("generate", "resume_generate"):
+            expected_versions.extend(["v1", "v2"])
+        assert attrs(record)["rl.model.versions"] == {"values": [{"stringValue": v} for v in expected_versions]}
+    assert ("generation" in calls) == (mode in ("generate", "resume_generate"))
+    assert ("reward" in calls) == (mode in ("generate", "resume_generate", "resume_reward"))
+    if mode == "skipped":
+        assert attrs(record)["rl.sample.status"] == "aborted"
+        assert "rl.sample.generation.start_step" not in attrs(record)
+    else:
+        assert attrs(record)["rl.sample.generation.start_step"] == ("7" if mode == "generate" else "3")
+    scores = spans(root, "rl.reward.score")
+    if scores:
+        assert scores[0]["parentSpanId"] == record["spanId"]
+        assert int(scores[0]["endTimeUnixNano"]) <= int(record["endTimeUnixNano"])
+    assert tracing.inference_headers() is None
 
 
 def test_real_batched_reward_entrypoint_records_one_score(run, monkeypatch):
@@ -1204,58 +1093,49 @@ def test_checkpoint_failure_preserves_finished_training_without_changing_excepti
     assert artifact(record, "rl.train.results")["updates"][0]["status"] == "committed"
 
 
-def test_complete_sample_continues_across_windows_and_keeps_input(run):
+def test_sample_calls_keep_identity_and_generation_history_across_steps(run):
     import copy
 
     args, root = run
     value = sample()
+    value.index = 0
     value.prompt_id = "question-before-resume"
-    value.prompt = [{"role": "user", "content": "题目" * 10000}]
-    value.response = "partial"
-    value.status = SimpleNamespace(name="ABORTED")
-
+    value.prompt = [{"role": "user", "content": "question" * 10000}]
+    value.response = ""
+    value.response_length = 0
     headers = []
 
-    @hooks.trace_generation
-    async def generate(state, args, value):
+    @hooks.trace_rollout_sample(args_arg="args", sample_arg="value")
+    async def process(args, value, mode):
+        hooks.record_sample_mode(mode)
         headers.append(tracing.inference_headers())
+        if mode in ("generate", "resume_generate"):
+            value.response += "partial"
+            value.response_length += 1
+            value.status = Sample.Status.ABORTED if value.response_length == 1 else Sample.Status.COMPLETED
         return value
 
-    async def window(value, iteration):
-        with tracing.iteration_context(iteration), rollout_scope(args, iteration), hooks.generation_batch(args):
-            task = hooks.track_generation_task(asyncio.create_task(generate(None, args, value)), [value])
-        await task
-
-    asyncio.run(window(value, 0))
-    assert not spans(root, "rl.rollout.sample")
-    (first,) = spans(root, "rl.rollout.generate")
-    resumed = copy.deepcopy(value)  # A queue may deserialize into a different Python object.
-    resumed.status = SimpleNamespace(name="PENDING")
-
-    @hooks.trace_generation
-    async def finish(state, args, value):
-        headers.append(tracing.inference_headers())
-        value.response = "完整答案" * 10000
-        value.status = SimpleNamespace(name="COMPLETED")
-        return value
-
-    async def second():
-        with tracing.iteration_context(1), rollout_scope(args, 1), hooks.generation_batch(args):
-            task = hooks.track_generation_task(asyncio.create_task(finish(None, args, resumed)), [resumed])
-        await task
-
-    asyncio.run(second())
-    (detail,) = spans(root, "rl.rollout.sample")
-    assert detail["parentSpanId"] == first["spanId"]
-    assert detail["traceId"] == first["traceId"]
-    assert "rl.step.id" not in attrs(detail)
-    assert len(artifact(detail, "rl.sample.memberships")) == 2
-    assert artifact(detail, "rl.sample.input") == value.prompt
-    assert attrs(detail)["rl.prompt.id"] == resumed.prompt_id == "question-before-resume"
-    assert artifact(detail, "rl.sample.response")[0]["text"] == resumed.response
-    assert len(detail["links"]) == 1
-
-    assert len(headers) == 2 and headers[0]["traceparent"] == headers[1]["traceparent"]
+    parents = []
+    for step, mode in enumerate(("generate", "resume_generate", "reuse")):
+        with tracing.iteration_context(step), rollout_scope(args, step) as parent:
+            parents.append(parent)
+            asyncio.run(process(args, value, mode))
+        assert len(spans(root, "rl.rollout.sample")) == step + 1
+        value = copy.deepcopy(value)  # Buffer serialization does not preserve object identity.
+    records = spans(root, "rl.rollout.sample")
+    assert [attrs(record)["rl.sample.mode"] for record in records] == ["generate", "resume_generate", "reuse"]
+    assert [attrs(record)["rl.sample.status"] for record in records] == ["aborted", "completed", "completed"]
+    assert {attrs(record)["rl.sample.id"] for record in records} == {"0"}
+    assert "_rl_sample_id" not in value.metadata
+    for step, (record, parent) in enumerate(zip(records, parents, strict=True)):
+        assert record["parentSpanId"] == f"{parent.span.get_span_context().span_id:016x}"
+        assert attrs(record)["rl.step.id"] == str(step)
+        assert attrs(record)["rl.sample.generation.start_step"] == "0"
+        assert "rl.sample.memberships" not in attrs(record) and not record.get("links")
+        assert artifact(record, "rl.sample.input") == value.prompt
+        assert attrs(record)["rl.prompt.id"] == value.prompt_id
+    assert len({carrier["traceparent"] for carrier in headers}) == 3
+    assert len({artifact(record, "rl.sample.response")[0]["export_id"] for record in records}) == 1
 
 
 def test_custom_batch_reward_keeps_results_without_synthetic_children(run):
@@ -1333,23 +1213,19 @@ def test_batch_reward_keeps_other_results_when_score_is_missing(run):
     assert all(row.get("reason") for row in rows[1:4])
 
 
-def test_discarded_partial_sample_preserves_known_response(run):
-    from relax.utils.tracing.rollout import discard_samples
-
+def test_aborted_sample_call_ends_with_known_response(run):
     args, root = run
     value = sample()
     value.prompt, value.response = "question", "unfinished answer"
-    value.status = SimpleNamespace(name="ABORTED")
+    value.status = Sample.Status.ABORTED
 
-    @hooks.trace_generation
-    async def generate(state, args, value):
+    @hooks.trace_rollout_sample(args_arg="args", sample_arg="value")
+    async def generate(args, value):
         return value
 
-    asyncio.run(generate(None, args, value))
-    assert not spans(root, "rl.rollout.sample")
-    discard_samples([value])
+    asyncio.run(generate(args, value))
     (detail,) = spans(root, "rl.rollout.sample")
-    assert attrs(detail)["rl.sample.cancelled"] is True
+    assert attrs(detail)["rl.sample.status"] == "aborted"
     assert artifact(detail, "rl.sample.response")[0]["text"] == value.response
     assert artifact(detail, "rl.sample.response")[0]["status"] == "aborted"
 
@@ -1462,8 +1338,7 @@ def test_inference_headers_use_explicit_parent_without_mutating_routing(run, mon
         assert tracing.inference_headers() is None
 
 
-@pytest.mark.parametrize("batched", [False, True])
-def test_concurrent_generation_requests_inherit_their_own_sample(run, batched):
+def test_concurrent_generation_requests_inherit_their_own_sample(run):
     args, root = run
     carriers = {}
 
@@ -1471,7 +1346,7 @@ def test_concurrent_generation_requests_inherit_their_own_sample(run, batched):
         ready = asyncio.Event()
         entered = 0
 
-        @hooks.trace_generation
+        @hooks.trace_rollout_sample(args_arg="args", sample_arg="value")
         async def generate(state, args, value):
             nonlocal entered
             entered += 1
@@ -1486,14 +1361,7 @@ def test_concurrent_generation_requests_inherit_their_own_sample(run, batched):
         values = [sample(), sample()]
         for index, value in enumerate(values):
             value.index = index
-        if batched:
-            with hooks.generation_batch(args):
-                tasks = [
-                    hooks.track_generation_task(asyncio.create_task(generate(None, args, value)), [value])
-                    for value in values
-                ]
-        else:
-            tasks = [asyncio.create_task(generate(None, args, value)) for value in values]
+        tasks = [asyncio.create_task(generate(None, args, value)) for value in values]
         await asyncio.gather(*tasks)
         assert tracing.inference_headers() is None
 
@@ -1501,26 +1369,32 @@ def test_concurrent_generation_requests_inherit_their_own_sample(run, batched):
     records = spans(root, "rl.rollout.sample")
     assert len(records) == 2
     for record in records:
-        index = int(attrs(record)["rl.sample.index"])
+        index = int(attrs(record)["rl.sample.id"])
         assert carriers[index]["traceparent"].split("-")[1:3] == [record["traceId"], record["spanId"]]
         assert carriers[index]["X-SMG-Routing-Key"] == str(index)
 
 
-def test_generation_context_resets_after_failure(run):
+@pytest.mark.parametrize("failure", [RuntimeError, asyncio.CancelledError])
+def test_generation_context_resets_after_failure(run, failure):
     args, root = run
 
-    @hooks.trace_generation
+    @hooks.trace_rollout_sample(args_arg="args", sample_arg="value")
     async def generate(state, args, value):
         assert tracing.inference_headers()["traceparent"]
-        raise RuntimeError("generation failed")
+        value.weight_versions = ["v1"]
+        raise failure("generation failed")
 
     async def execute():
-        with pytest.raises(RuntimeError, match="generation failed"):
+        with pytest.raises(failure, match="generation failed"):
             await generate(None, args, sample())
         assert tracing.inference_headers() is None
 
     asyncio.run(execute())
-    assert spans(root, "rl.rollout.sample")[0]["status"]["code"] == 2
+    (record,) = spans(root, "rl.rollout.sample")
+    assert record["status"]["code"] == 2
+    assert attrs(record)["rl.sample.status"] == ("cancelled" if failure is asyncio.CancelledError else "failed")
+    assert "rl.model.version" not in attrs(record)
+    assert attrs(record)["rl.model.versions"] == {"values": [{"stringValue": "v1"}]}
 
 
 @pytest.mark.parametrize(
@@ -2190,12 +2064,13 @@ def test_framework_rollout_owns_multiple_submissions(run, evaluation):
     assert len(prompt_ids) == 2 and all(re.fullmatch(r"prompt_[0-9a-f]{64}", p) for p in prompt_ids)
     values = [copy.deepcopy(s) for _ in range(2) for s in dataset.samples]
     for i, value in enumerate(values):
+        value.index = i
         value.group_index = i % 2
         value.response = ("4", "6", "5", "7")[i]
         value.weight_versions = ["actor-7"]
 
-    @hooks.trace_generation
-    async def generate(state, config, value):
+    @hooks.trace_rollout_sample(args_arg="config", sample_arg="value")
+    async def generate(state, config, value, *, evaluation=False):
         await asyncio.sleep(0)
         return value
 
@@ -2204,15 +2079,11 @@ def test_framework_rollout_owns_multiple_submissions(run, evaluation):
         return float(value.response in ("4", "6"))
 
     async def pipeline(value):
-        await score(args, await generate(None, args, value))
+        await score(args, await generate(None, args, value, evaluation=evaluation))
 
     async def collect():
         for offset in range(0, 4, 2):
-            with hooks.generation_batch(args, evaluation=evaluation):
-                tasks = [
-                    hooks.track_generation_task(asyncio.create_task(pipeline(value)), [value])
-                    for value in values[offset : offset + 2]
-                ]
+            tasks = [asyncio.create_task(pipeline(value)) for value in values[offset : offset + 2]]
             await asyncio.gather(*tasks)
         assert not spans(root, "rl.rollout.generate")
         return values

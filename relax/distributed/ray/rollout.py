@@ -1272,8 +1272,6 @@ class RolloutManager(ReloadableMixin):
 
     @ray.method(concurrency_group="lora_publication")
     def dispose(self):
-        from relax.utils.tracing.rollout import discard_samples
-
         try:
             # Signal every monitor before bounded joins so a stalled health
             # RPC cannot consume the driver's entire shutdown budget.
@@ -1304,7 +1302,6 @@ class RolloutManager(ReloadableMixin):
                 self._lora_runtime = None
             self._shutdown_all_engines()
         finally:
-            discard_samples()
             try:
                 # Deregister the worker's Mooncake segment before a fast restart.
                 if getattr(self, "data_system_client", None) is not None:

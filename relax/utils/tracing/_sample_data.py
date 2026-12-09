@@ -8,8 +8,6 @@ import uuid
 from collections.abc import Iterator
 from typing import Any
 
-from relax.utils.agentic_obs.writers import best_effort
-
 
 def _export_id(sample: Any) -> str:
     value = getattr(sample, "sample_export_id", -1)
@@ -27,13 +25,3 @@ def _iter_samples(value: Any) -> Iterator[Any]:
             yield from _iter_samples(item)
     else:
         yield value
-
-
-@best_effort
-def _publish_source(samples: list[Any], observation: Any) -> None:
-    carrier = observation.context()
-    if carrier is not None:
-        for sample in samples:
-            if not isinstance(sample.metadata, dict):
-                sample.metadata = {}
-            sample.metadata["_rl_source"] = carrier

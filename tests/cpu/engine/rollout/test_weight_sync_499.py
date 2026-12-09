@@ -350,7 +350,7 @@ async def test_old_partition_is_paid_before_current(monkeypatch, max_staleness, 
 
 
 def _eval_cache_key(args, cfg):
-    return cfg.cache_key + (args.hf_checkpoint, args.apply_chat_template, sglang_rollout.rl_tracing_enabled(args))
+    return cfg.cache_key + (args.hf_checkpoint, args.apply_chat_template)
 
 
 @pytest.mark.parametrize("group_rm", [False, True])
