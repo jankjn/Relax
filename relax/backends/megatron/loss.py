@@ -17,6 +17,7 @@ from relax.algorithms.advantages import compute_advantages_and_returns as comput
 from relax.algorithms.policy import compute_policy_loss_for
 from relax.algorithms.spec import ALGORITHM_SPECS
 from relax.engine.sft.runtime import is_embedding_sft_mode, is_sft_mode
+from relax.utils import tracing
 from relax.utils.distributed_utils import distributed_masked_normalize, distributed_masked_whiten
 from relax.utils.env import Envs
 from relax.utils.misc import load_function
@@ -28,7 +29,6 @@ from relax.utils.opd.opd_utils import (
     validate_opd_topk_gather,
 )
 from relax.utils.replay import capture_hooks
-from relax.utils.tracing import stages
 from relax.utils.tracing.advantage import record_megatron_advantage_results
 from relax.utils.training.dataset_metrics import dataset_loss_sums, finalize_dataset_loss_metrics
 from relax.utils.training.fused_ce import ce_implementation, te_cross_entropy
@@ -701,7 +701,7 @@ def compute_advantages_and_returns(
     """Compute final advantages and observe their results off-thread."""
     if not mpu.is_pipeline_last_stage():
         return
-    with stages.advantage_compute(estimator=args.advantage_estimator, end_on_exit=False) as span:
+    with tracing.stages.advantage_compute(estimator=args.advantage_estimator, end_on_exit=False) as span:
         try:
             # return padded_total_lengths for cp slicing
             padded_total_lengths = _compute_advantages_and_returns(

@@ -10,6 +10,7 @@ from pathlib import Path
 import torch
 
 from relax.engine.rollout.base_types import DatasetStateMismatchError
+from relax.utils import tracing
 from relax.utils.agentic_obs.config import agentic_obs_enabled
 from relax.utils.data.data import Dataset
 from relax.utils.data.data_utils import parse_generalized_path, resolve_path_plan
@@ -18,7 +19,6 @@ from relax.utils.logging_utils import get_logger
 from relax.utils.misc import load_function
 from relax.utils.multimodal.config import MultimodalConfig
 from relax.utils.s3_model_loader import prepare_model_maybe_update_args
-from relax.utils.tracing import enabled as rl_tracing_enabled
 from relax.utils.types import Sample
 
 
@@ -155,7 +155,7 @@ def _create_dataset(args, tokenizer, processor, multimodal_config=None):
             teacher_prompt_key=getattr(args, "opd_teacher_prompt_key", None),
             teacher_multimodal_keys=teacher_mm_keys,
             record_source=agentic_obs_enabled(args),
-            record_prompt_id=rl_tracing_enabled(),
+            record_prompt_id=tracing.enabled(),
         )
     else:
         logger.info("Using traditional Dataset (eager loading)")
@@ -179,7 +179,7 @@ def _create_dataset(args, tokenizer, processor, multimodal_config=None):
             teacher_prompt_key=getattr(args, "opd_teacher_prompt_key", None),
             teacher_multimodal_keys=teacher_mm_keys,
             record_source=agentic_obs_enabled(args),
-            record_prompt_id=rl_tracing_enabled(),
+            record_prompt_id=tracing.enabled(),
         )
 
 

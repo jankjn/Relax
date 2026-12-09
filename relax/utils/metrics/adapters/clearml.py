@@ -3,10 +3,10 @@
 import subprocess
 from pathlib import Path
 
+from relax.utils import tracing
 from relax.utils.env import Envs, is_env_set
 from relax.utils.logging_utils import get_logger
 from relax.utils.misc import SingletonMeta
-from relax.utils.tracing import stage
 
 
 logger = get_logger(__name__)
@@ -95,7 +95,7 @@ class _ClearMLAdapter(metaclass=SingletonMeta):
             reuse_last_task_id=False,
             auto_connect_frameworks={"tensorboard": False, "pytorch": False},
         )
-        with stage("relax.clearml.task") as span:
+        with tracing.stage("relax.clearml.task") as span:
             span.freeze_end(span.start_time)
             span.set("clearml.project.name", self.project_name)
             span.set("clearml.task.id", self._task.id)

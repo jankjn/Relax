@@ -37,6 +37,7 @@ from urllib3.exceptions import NewConnectionError
 from relax.core.node_group_affinity import with_control_plane_affinity
 from relax.distributed.checkpoint_service.backends.base import CommBackend, TensorFusion
 from relax.distributed.checkpoint_service.config import BackendType, RoleInfo
+from relax.utils import tracing
 from relax.utils.device import device_module
 from relax.utils.distributed_utils import get_gloo_group, init_process_group
 from relax.utils.env import Envs
@@ -49,7 +50,6 @@ from relax.utils.megatron_peft_utils import (
     is_lora_enabled,
     is_lora_merge_mode,
 )
-from relax.utils.tracing import stages, traced
 
 
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -747,7 +747,7 @@ class DeviceDirectBackend(CommBackend):
                 )
 
     @torch.no_grad()
-    @traced(stages.actor_publish_weights)
+    @tracing.traced(tracing.stages.actor_publish_weights)
     def update_weights_for_rollout(self, rollout_only=False, actor_fwd_only=False) -> None:
         """Update weights used by rollout nodes.
 

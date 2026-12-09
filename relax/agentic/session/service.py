@@ -73,11 +73,11 @@ from relax.agentic.session.state import (
 )
 from relax.engine.lora_versions.identity import VersionIdentity
 from relax.engine.lora_versions.manager import SessionKey
+from relax.utils import tracing
 from relax.utils.agentic_obs.records import utc_now
 from relax.utils.agentic_obs.writers import best_effort
 from relax.utils.http_utils import is_router_no_available_workers
 from relax.utils.logging_utils import get_logger
-from relax.utils.tracing import set_process_role
 from relax.utils.tracing.agentic import SessionTrace
 from relax.utils.types import get_spec_token_counts
 
@@ -1523,7 +1523,7 @@ class AgenticSessionShard:
         args: Namespace,
         admission_coordinator: Any,
     ) -> None:
-        set_process_role("agentic_session_shard", group="rollout")
+        tracing.set_process_role("agentic_session_shard", group="rollout")
         self.args = args
         self._groups: Dict[str, ResidentGroup] = {}
         # OpenAI ingress index. ResidentGroup.sessions owns each Session's

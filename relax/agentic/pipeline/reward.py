@@ -17,8 +17,8 @@ from relax.agentic.pipeline.runtime import RuntimeGroupStream, finish_before_can
 from relax.agentic.profile import mark_sample_agentic_event
 from relax.engine.filters.base_types import MetricGatherer, call_dynamic_filter
 from relax.engine.rewards import async_rm, batched_async_rm
+from relax.utils import tracing
 from relax.utils.logging_utils import get_logger
-from relax.utils.tracing import stages
 from relax.utils.tracing.advantage import record_custom_advantage_results
 from relax.utils.types import Sample
 
@@ -136,7 +136,7 @@ class RewardDomain:
         """Write per-export custom advantage values or reject the whole
         Group."""
 
-        with stages.advantage_compute(estimator=self.args.agentic_custom_advantage_path) as span:
+        with tracing.stages.advantage_compute(estimator=self.args.agentic_custom_advantage_path) as span:
             payload = [
                 {export.name: copy.deepcopy(export.sample.metadata) for export in session.exports}
                 for session in group.sessions

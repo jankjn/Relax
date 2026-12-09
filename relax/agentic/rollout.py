@@ -47,11 +47,11 @@ from relax.agentic.stage_recorder import (
 from relax.distributed.ray.rollout import _log_rollout_data, get_local_rollout_manager
 from relax.engine.rollout import on_policy_distillation as opd
 from relax.engine.rollout.base_types import RolloutFnEvalOutput, RolloutFnTrainOutput
+from relax.utils import tracing
 from relax.utils.agentic_obs import agentic_obs_enabled
 from relax.utils.logging_utils import get_logger
 from relax.utils.metrics.metric_utils import finalize_rollout_explicit_metric_values
 from relax.utils.profile_utils import start_sglang_profile, stop_sglang_profile
-from relax.utils.tracing import iteration_context, trace_iteration
 from relax.utils.tracing.decorators import trace_filter_function
 from relax.utils.training.eval_config import EvalDatasetConfig
 from relax.utils.training.train_dump_utils import save_debug_rollout_data
@@ -124,7 +124,7 @@ async def _run_group(
     @asynccontextmanager
     async def observe_reward(samples: list[Sample]):
         current = current_rollout_id()
-        with iteration_context(current):
+        with tracing.iteration_context(current):
             async with stage_recorder.observe(
                 samples,
                 rollout_id=current,
@@ -137,7 +137,7 @@ async def _run_group(
     @asynccontextmanager
     async def observe_filter(group: GroupExport, operation: str):
         current = current_rollout_id()
-        with iteration_context(current):
+        with tracing.iteration_context(current):
             context = (
                 stage_recorder.observe(
                     group.samples,
@@ -312,7 +312,7 @@ class AgenticResidentPipeline:
             snapshot["teacher_responses"] = self._opd_manager.response_stats.metrics()
         return snapshot
 
-    @trace_iteration
+    @tracing.trace_iteration
     async def run_step(self, rollout_id: int) -> RolloutFnTrainOutput:
         """Generate one rollout step while resident Group refs may cross
         steps."""

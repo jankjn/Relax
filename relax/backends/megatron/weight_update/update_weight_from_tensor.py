@@ -16,7 +16,7 @@ from ray.actor import ActorHandle
 from relax.backends.megatron.misc_utils import strip_param_name_prefix
 from relax.backends.sglang.weight_loader import EXPERT_SLICE_LOADER
 from relax.utils import device as device_utils
-from relax.utils import megatron_bridge_utils
+from relax.utils import megatron_bridge_utils, tracing
 from relax.utils.device import make_current_torch_device
 from relax.utils.distributed_utils import get_gloo_group
 from relax.utils.logging_utils import get_logger
@@ -28,7 +28,6 @@ from relax.utils.megatron_peft_utils import (
     is_lora_merge_mode,
 )
 from relax.utils.reloadable_process_group import retain_process_groups
-from relax.utils.tracing import stages, traced
 
 from ..sglang import FlattenedTensorBucket, MultiprocessingSerializer
 from .expert_layout import DirectExpertLayout, direct_expert_chunk, expert_slice_chunk
@@ -445,7 +444,7 @@ class UpdateWeightFromTensor:
             )
 
     @torch.no_grad()
-    @traced(stages.actor_publish_weights)
+    @tracing.traced(tracing.stages.actor_publish_weights)
     def update_weights(self) -> None:
         """version++, flush caches, process buckets with pipelining.
 

@@ -22,19 +22,19 @@ RL Lens 负责 span 语义、默认属性、生命周期、私有 Provider 和�
 局部阶段使用 context manager；函数边界清晰时使用 decorator。
 
 ```python
-from relax.utils.tracing import stages
+from relax.utils import tracing
 
-with stages.train_step("actor", step=step) as span:
+with tracing.stages.train_step("actor", step=step) as span:
     refs = model.async_train(step, trace_headers=span.headers())
 ```
 
 Decorator 接收工厂函数，为每次调用创建独立 span；`step`、`parent_headers` 指定被装饰函数的参数名。
 
 ```python
-from relax.utils.tracing import stages, traced
+from relax.utils import tracing
 
 
-@traced(stages.rollout_generate, step="rollout_id", parent_headers="trace_headers")
+@tracing.traced(tracing.stages.rollout_generate, step="rollout_id", parent_headers="trace_headers")
 async def generate(self, rollout_id: int, *, trace_headers: dict[str, str] | None = None) -> None:
     ...
 ```

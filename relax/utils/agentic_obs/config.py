@@ -100,9 +100,9 @@ def train_generation_args(args: Namespace) -> Namespace:
     intact. This does not communicate with workers or touch distributed
     initialization.
     """
-    from relax.utils.tracing import enabled as trace_enabled
+    from relax.utils import tracing
 
-    if not agentic_obs_enabled(args) and not trace_enabled():
+    if not agentic_obs_enabled(args) and not tracing.enabled():
         return args
     import copy
     import uuid

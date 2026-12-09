@@ -33,6 +33,7 @@ from relax.distributed.checkpoint_service.coordinator.service import create_dcs_
 from relax.distributed.coordination import PeerStepBarrier, RolloutOffloadBarrier
 from relax.engine.sft.bootstrap import resolve_sft_algo_key, resolve_sft_num_rollout, validate_sft_resource
 from relax.utils import device as device_utils
+from relax.utils import tracing
 from relax.utils.async_utils import run, shutdown_async_loop
 from relax.utils.data.identity_window_sampler import IdentityWindowSampler
 from relax.utils.env import Envs
@@ -69,7 +70,6 @@ from relax.utils.tq.lifecycle import (
     uses_mooncake,
     verify_cluster_attach,
 )
-from relax.utils.tracing import record_job_setup
 from relax.utils.training.ppo_utils import validate_ppo_config
 from relax.utils.utils import compute_dp_size, recovery_load_path
 
@@ -1393,7 +1393,7 @@ class Controller:
             # weights have been synchronized. Remove source weight shards
             # before any service starts its training/rollout loop.
             if not resume_existing:
-                record_job_setup(self.config)
+                tracing.record_job_setup(self.config)
                 self._cleanup_s3_model_weights_after_init()
 
             task_refs = []

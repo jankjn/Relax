@@ -19,10 +19,10 @@ from relax.engine.sft.runtime import (
     sft_partition_ids,
     sft_task_name,
 )
+from relax.utils import tracing
 from relax.utils.async_utils import run
 from relax.utils.opd.opd_utils import set_managed_opd_teacher_on_train_group
 from relax.utils.tq.lifecycle import attach_tq_client
-from relax.utils.tracing import stage, stages, traced
 from relax.utils.tracing.service import trace_service_init
 from relax.utils.training.intervals import should_save_checkpoint
 
@@ -193,9 +193,9 @@ class Actor(Base):
                     self._logger.info("All training steps finished")
                     break
 
-                with stages.actor_step(step=local_step):
+                with tracing.stages.actor_step(step=local_step):
                     if not self.config.fully_async and self.config.colocate and not self.config.debug_train_only:
-                        with stage("relax.actor.wait_rollout", step=local_step):
+                        with tracing.stage("relax.actor.wait_rollout", step=local_step):
                             while not self._stop_event.is_set():
                                 if self._wait_for_rollout_data():
                                     break
@@ -309,7 +309,7 @@ class Actor(Base):
             return False
 
         # Use appropriate training method based on mode
-        with stages.train_step("actor", step=self.step) as span:
+        with tracing.stages.train_step("actor", step=self.step) as span:
             if self.config.hybrid:
                 # hybrid mode: actor handles ref/actor_fwd/adv internally
                 refs = self.actor_model.train_hybrid(self.step, trace_headers=span.headers())
@@ -328,7 +328,7 @@ class Actor(Base):
         if should_save_checkpoint(self.config, self.step + 1):
             self.actor_model.save_model(self.step, force_sync=self.step + 1 == self.config.num_rollout)
 
-    @traced(stages.actor_step, step="step")
+    @tracing.traced(tracing.stages.actor_step, step="step")
     def train(self, step: int, clear_data: bool = True) -> Dict[str, Any]:
         """Execute a single training step (for external control).
 

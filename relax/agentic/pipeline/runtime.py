@@ -38,6 +38,7 @@ from relax.agentic.pipeline import (
 from relax.agentic.profile import mark_sample_agentic_event
 from relax.agentic.session.state import check_messages
 from relax.engine.rollout import on_policy_distillation as opd
+from relax.utils import tracing
 from relax.utils.agentic_obs.records import utc_now
 from relax.utils.http_utils import get, init_http_client, is_expected_sglang_499, post, router_worker_base_urls
 from relax.utils.logging_utils import get_logger
@@ -49,7 +50,6 @@ from relax.utils.score_centering import (
     resolve_score_centering_vocab_size,
     score_centering_enabled,
 )
-from relax.utils.tracing import current_headers, inference_headers
 from relax.utils.types import Sample
 
 
@@ -651,7 +651,7 @@ class SGLangBackendAdapter:
             output = await send(
                 f"{engine_url or self._router_url}/generate",
                 payload,
-                headers=inference_headers(headers),
+                headers=tracing.inference_headers(headers),
                 fail_fast_no_workers=fail_fast_no_workers,
             )
         except httpx.HTTPStatusError as error:
@@ -1066,7 +1066,7 @@ class RuntimeDomain:
             self._inventory.preparation_failed(group_id, session_ids, error, started_at=prepare_started_at)
             raise
         self._inventory.record_group(group_id, group_input.samples, session_ids, started_at=prepare_started_at_utc)
-        trace_headers = current_headers()
+        trace_headers = tracing.current_headers()
         for spec in session_specs:
             spec.trace_headers = trace_headers
             spec.observation_stage_id = f"session:{spec.session_id}:rollout"

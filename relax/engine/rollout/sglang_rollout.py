@@ -29,6 +29,7 @@ from relax.engine.rollout import on_policy_distillation as opd
 from relax.engine.rollout.base_types import RolloutFnEvalOutput, RolloutFnTrainOutput
 from relax.engine.rollout.partial_genrm import PartialGenRM, PartialGenRMAborted
 from relax.engine.rollout.request_permit import GenerationAborted, InferencePermitManager
+from relax.utils import tracing
 from relax.utils.async_utils import run
 from relax.utils.data.data import Dataset
 from relax.utils.data.processing_utils import (
@@ -65,7 +66,6 @@ from relax.utils.score_centering import (
     score_centering_enabled,
 )
 from relax.utils.timer import Timer
-from relax.utils.tracing import inference_headers, trace_iteration
 from relax.utils.tracing.decorators import trace_filter_function
 from relax.utils.tracing.rollout import record_sample_mode, trace_rollout_sample
 from relax.utils.training.eval_config import EvalDatasetConfig
@@ -193,7 +193,7 @@ class GenerateState(metaclass=SingletonMeta):
         if rollout abort has been signalled by the time the permit is acquired.
         """
         async with self.inference_permit():
-            return await post(url, payload, headers=inference_headers(headers))
+            return await post(url, payload, headers=tracing.inference_headers(headers))
 
     def reset(self) -> None:
         self.remaining_batch_size = 0
@@ -359,7 +359,7 @@ def _decode_rollout_indexer_topk(meta_info: dict[str, Any], num_rows: int) -> np
 async def _post_generation(
     args: Namespace, state: "GenerateState", url: str, payload: dict, headers: dict | None, evaluation: bool
 ) -> Any:
-    headers = inference_headers(headers)
+    headers = tracing.inference_headers(headers)
     router_recovery_enabled = not evaluation and args.fully_async and not args.use_slime_router
     for attempt in range(2):
         if attempt and state.abort_event.is_set():
@@ -957,7 +957,7 @@ async def abort(args: Namespace, rollout_id: int) -> tuple[list[list[Sample]], l
     return aborted_samples, completed_protected_samples
 
 
-@trace_iteration
+@tracing.trace_iteration
 async def generate_rollout_async(
     args: Namespace, rollout_id: int, data_source: Callable[[int], list[list[Sample]]], data_system_client: Any
 ) -> tuple[RolloutFnTrainOutput, list[list[Sample]]]:

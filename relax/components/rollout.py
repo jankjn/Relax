@@ -18,10 +18,10 @@ from relax.components.base import Base
 from relax.distributed.coordination import PeerStepBarrier
 from relax.distributed.ray.placement_group import create_rollout_manager
 from relax.engine.rollout.base_types import DatasetStateMismatchError
+from relax.utils import tracing
 from relax.utils.env import Envs
 from relax.utils.http_utils import _wrap_ipv6
 from relax.utils.tq.lifecycle import attach_tq_client
-from relax.utils.tracing import current_headers, set_process_attribute, stages
 from relax.utils.tracing.service import trace_service_init
 
 
@@ -338,13 +338,6 @@ class Rollout(Base):
     ) -> None:
         super().__init__()
         self.config = config
-        if getattr(config, "hybrid", False):
-            training_mode = "hybrid"
-        elif getattr(config, "fully_async", False):
-            training_mode = "fully_async"
-        else:
-            training_mode = "colocate"
-        set_process_attribute("relax.training.mode", training_mode)
         self.healthy = healthy
 
         self.data_system_client = attach_tq_client(
@@ -459,14 +452,14 @@ class Rollout(Base):
                         self._logger.info("All rollouts finished")
                         break
 
-                with stages.rollout_step(step=local_step) as span:
+                with tracing.stages.rollout_step(step=local_step) as span:
                     self._logger.info(f"Start rollout {local_step}/{self.config.num_rollout}")
                     try:
                         await self.rollout_manager.generate.remote(
-                            rollout_id=local_step, trace_headers=current_headers()
+                            rollout_id=local_step, trace_headers=tracing.current_headers()
                         )
                         if self.config.offload_rollout:
-                            await self.rollout_manager.offload.remote(trace_headers=current_headers())
+                            await self.rollout_manager.offload.remote(trace_headers=tracing.current_headers())
                     except Exception as e:
                         span.mark_error(e)
                         error_msg = f"Rollout generation failed at step {local_step}: {type(e).__name__}: {str(e)}"

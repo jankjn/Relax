@@ -35,7 +35,7 @@ def initialize(args: Namespace) -> None:
     from megatron.training import global_vars
     from nemo.lens import NemoLensConfig, setup_telemetry
 
-    from relax.utils import tracing as rl_tracing
+    from relax.utils import tracing
 
     config = NemoLensConfig.from_env(
         prefix="MEGATRON_OTEL", fallback_prefix="NEMO_LENS", span_group_cls=MegatronSpanGroup
@@ -53,10 +53,10 @@ def initialize(args: Namespace) -> None:
         "dl.context_parallel.size": args.context_parallel_size,
         "dl.expert_parallel.size": args.expert_model_parallel_size,
     }
-    if rl_tracing.enabled():
-        resource["rl.run.id"] = rl_tracing.run_id()
-        resource["rl.process.role"] = rl_tracing.process_role()
-        group = rl_tracing.process_group()
+    if tracing.enabled():
+        resource["rl.run.id"] = tracing.run_id()
+        resource["rl.process.role"] = tracing.process_role()
+        group = tracing.process_group()
         if group is not None:
             resource["rl.process.group"] = group
     _handle = setup_telemetry(

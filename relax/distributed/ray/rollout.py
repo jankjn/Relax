@@ -35,7 +35,7 @@ from relax.distributed.ray.rollout_validation import validate_server_group_gpu_i
 from relax.engine.rewards.async_eval import DeferredReward, EvalJudgeWorker, call_eval_with_deferred_rewards
 from relax.engine.rollout.base_types import DatasetStateMismatchError, call_rollout_fn
 from relax.utils import device as device_utils
-from relax.utils import scale_utils, tracking_utils
+from relax.utils import scale_utils, tracing, tracking_utils
 from relax.utils.env import Envs
 from relax.utils.health_monitor import RolloutHealthMonitor
 from relax.utils.http_utils import (
@@ -63,7 +63,6 @@ from relax.utils.s3_model_loader import (
 )
 from relax.utils.scale_utils import PrecheckProbeCategory, ScaleOutFailure, ScaleOutFailureCategory
 from relax.utils.tq.lifecycle import attach_tq_client, detach_tq_client
-from relax.utils.tracing import set_process_role, stages, traced
 from relax.utils.tracking_utils import init_tracking
 from relax.utils.training.train_dump_utils import (
     save_debug_rollout_data,
@@ -917,7 +916,7 @@ class RolloutManager(ReloadableMixin):
     _WEIGHT_SYNC_MAX_INIT_ATTEMPTS = Envs.RELAX_WEIGHT_SYNC_MAX_INIT_ATTEMPTS
 
     def __init__(self, args, pg, data_source=None):
-        set_process_role("rollout_manager", group="rollout")
+        tracing.set_process_role("rollout_manager", group="rollout")
         self.pg = pg
         self.args = args
         self._engine_actor_states = _get_engine_actor_states()
@@ -1413,8 +1412,8 @@ class RolloutManager(ReloadableMixin):
         assert self.args.rollout_global_dataset
         return ray.get(self.data_source.lengths.remote()) // self.args.rollout_batch_size
 
-    @traced(
-        stages.rollout_generate,
+    @tracing.traced(
+        tracing.stages.rollout_generate,
         step="rollout_id",
         parent_headers="trace_headers",
     )
@@ -1637,7 +1636,7 @@ class RolloutManager(ReloadableMixin):
             ):
                 raise
 
-    @traced(
+    @tracing.traced(
         "relax.rollout.offload",
         parent_headers="trace_headers",
     )
