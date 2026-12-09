@@ -92,8 +92,10 @@ def stage(name: str, **options: Any) -> _Span:
     return _Span(name)
 
 
-def inference_headers(headers: dict[str, str] | None = None) -> dict[str, str] | None:
-    return headers
+def inject_context(
+    headers: dict[str, str] | None = None, *, parent: Any = None, provided: dict[str, str] | None = None
+) -> dict[str, str]:
+    return headers if headers is not None else {}
 
 
 def process_role() -> str:
@@ -123,4 +125,8 @@ class SessionTrace:
     start = record_config = record_step = record_execution_end = _noop
     record_failure = record_states = record_exports = finish = _noop
     headers = _attributes
-    inference_context = _context
+
+    def inject_context(
+        self, headers: dict[str, str] | None = None, provided: dict[str, str] | None = None
+    ) -> dict[str, str]:
+        return headers if headers is not None else {}

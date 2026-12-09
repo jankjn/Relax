@@ -7,12 +7,18 @@ from __future__ import annotations
 import copy
 import time
 from argparse import Namespace
-from contextlib import AbstractContextManager
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from relax.utils.agentic_obs.writers import best_effort
-from relax.utils.tracing._runtime import Stage, enabled, inference_context, iteration_attributes, model_name, stages
+from relax.utils.tracing._runtime import (
+    Stage,
+    enabled,
+    inject_context,
+    iteration_attributes,
+    model_name,
+    stages,
+)
 
 
 if TYPE_CHECKING:
@@ -142,8 +148,12 @@ class SessionTrace:
     def headers(self) -> dict[str, str]:
         return self.agent_span.headers() if self.agent_span is not None else {}
 
-    def inference_context(self, headers: dict[str, str] | None = None) -> AbstractContextManager[None]:
-        return inference_context(self.agent_span, headers)
+    def inject_context(
+        self, headers: dict[str, str] | None = None, provided: dict[str, str] | None = None
+    ) -> dict[str, str]:
+        if self.agent_span is not None:
+            return inject_context(headers, parent=self.agent_span, provided=provided)
+        return headers if headers is not None else {}
 
     @property
     def failure(self) -> tuple[str, str, str] | None:

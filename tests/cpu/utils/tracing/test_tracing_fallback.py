@@ -42,7 +42,9 @@ assert tracing.current_headers() == {}
 assert tracing.process_role() == "framework" and tracing.process_group() is None
 assert tracing.get_runtime_envs() == {key: value for key, value in before.items() if key.startswith("OTEL_")}
 headers = {"traceparent": "incoming", "X-Routing-Key": "session"}
-assert tracing.inference_headers(headers) is headers
+assert tracing.inject_context(headers) is headers
+assert tracing.inject_context() == {}
+assert tracing.inject_context(headers, parent=object(), provided=headers) is headers
 
 def original(*args, **kwargs):
     return args, kwargs
@@ -102,8 +104,9 @@ session.record_execution_end(RuntimeError())
 session.record_states(object())
 session.record_exports(object(), 0)
 session.finish(False, error=RuntimeError(), observation=object())
-with session.inference_context(headers):
-    assert session.headers() == {} and session.failure is None
+assert session.inject_context(headers) is headers
+assert session.inject_context() == {}
+assert session.headers() == {} and session.failure is None
 
 assert not any(name == "rl_lens" or name.startswith("rl_lens.") for name in sys.modules)
 assert not any(name.startswith("relax.utils.tracing._") for name in sys.modules)

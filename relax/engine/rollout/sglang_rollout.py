@@ -193,7 +193,7 @@ class GenerateState(metaclass=SingletonMeta):
         if rollout abort has been signalled by the time the permit is acquired.
         """
         async with self.inference_permit():
-            return await post(url, payload, headers=tracing.inference_headers(headers))
+            return await post(url, payload, headers=tracing.inject_context(headers))
 
     def reset(self) -> None:
         self.remaining_batch_size = 0
@@ -359,7 +359,7 @@ def _decode_rollout_indexer_topk(meta_info: dict[str, Any], num_rows: int) -> np
 async def _post_generation(
     args: Namespace, state: "GenerateState", url: str, payload: dict, headers: dict | None, evaluation: bool
 ) -> Any:
-    headers = tracing.inference_headers(headers)
+    headers = tracing.inject_context(headers)
     router_recovery_enabled = not evaluation and args.fully_async and not args.use_slime_router
     for attempt in range(2):
         if attempt and state.abort_event.is_set():

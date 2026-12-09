@@ -2338,7 +2338,8 @@ def test_routing_replay_preserves_selected_session_branch():
 
 
 @pytest.mark.asyncio
-async def test_concurrent_agentic_backend_requests_inherit_their_session_span(monkeypatch, tmp_path):
+async def test_concurrent_agentic_backend_requests_use_explicit_session_headers(monkeypatch, tmp_path):
+    from rl_lens import Stage
     from rl_lens import tracing as sdk_tracing
 
     from relax.agentic.observability import SessionObservation, ShardTrajectoryRecorder
@@ -2350,7 +2351,7 @@ async def test_concurrent_agentic_backend_requests_inherit_their_session_span(mo
     monkeypatch.setenv("OTEL_EXPORTER_FILE_DIR", str(tmp_path))
     monkeypatch.setattr(sdk_tracing, "_TRACER_PID", None)
     monkeypatch.delenv("OTEL_SDK_DISABLED", raising=False)
-    parents = [tracing.Stage("rl.agent.run") for _ in range(2)]
+    parents = [Stage("rl.agent.run") for _ in range(2)]
     ready = asyncio.Event()
     entered = 0
     calls = []
@@ -2392,7 +2393,9 @@ async def test_concurrent_agentic_backend_requests_inherit_their_session_span(mo
             ir.runner_task = task
             tasks.append(task)
         await asyncio.wait_for(asyncio.gather(*tasks), timeout=5)
-        assert tracing.inference_headers() is None
+        headers = {}
+        tracing.inject_context(headers)
+        assert headers == {}
         assert len(calls) == 2
         for request_id, headers in calls:
             index = int(request_id.split(":")[0].split("-")[-1])

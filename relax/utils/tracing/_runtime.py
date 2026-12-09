@@ -2,8 +2,8 @@
 
 """Relax configuration and rollout ownership adapter for rl_lens.
 
-All OTel providers, span state and propagation are implemented by the
-standalone SDK, which never imports Relax.
+The standalone SDK owns OTel providers and span state. Relax selects and
+propagates the context for inference requests.
 """
 
 from __future__ import annotations
@@ -24,7 +24,6 @@ from rl_lens import current_headers as current_headers
 from rl_lens import current_stage as current_stage
 from rl_lens import flush as flush
 from rl_lens import get_runtime_envs as get_runtime_envs
-from rl_lens import inference_context as inference_context
 from rl_lens import initialize_run as sdk_initialize_run
 from rl_lens import iteration_attributes as iteration_attributes
 from rl_lens import process_group as process_group
@@ -32,7 +31,6 @@ from rl_lens import process_role as process_role
 from rl_lens import set_process_attribute as set_process_attribute
 from rl_lens import set_process_role as set_process_role
 from rl_lens import traced as traced
-from rl_lens.tracing import inference_headers as sdk_inference_headers
 
 from relax.utils.env import Envs
 from relax.utils.logging_utils import get_logger
@@ -109,10 +107,41 @@ def stage(name: str, *, level: int | None = None, **options: Any) -> Iterator[St
         yield observation
 
 
-def inference_headers(headers: dict[str, str] | None = None) -> dict[str, str] | None:
+def inject_context(
+    headers: dict[str, str] | None = None,
+    *,
+    parent: Stage | None = None,
+    provided: dict[str, str] | None = None,
+) -> dict[str, str]:
+    """Inject context in place and return headers, creating a carrier when
+    omitted."""
+    if headers is None:
+        headers = {}
     if not enabled():
         return headers
-    return sdk_inference_headers(headers)
+    parent = current_stage() if parent is None else parent
+    if parent is None or parent.span is None or not parent.span.is_recording():
+        return headers
+    try:
+        from opentelemetry.context import Context
+        from opentelemetry.trace import get_current_span, set_span_in_context
+        from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
+
+        propagator = TraceContextTextMapPropagator()
+        context = set_span_in_context(parent.span, Context())
+        if provided:
+            incoming = propagator.extract({key.lower(): value for key, value in provided.items()}, context=Context())
+            candidate = get_current_span(incoming).get_span_context()
+            if candidate.is_valid:
+                context = incoming
+        for key in list(headers):
+            if key.lower() in ("traceparent", "tracestate"):
+                headers.pop(key)
+        propagator.inject(headers, context=context)
+    except Exception as error:
+        logger.warning("Inference trace context unavailable: %s", error)
+
+    return headers
 
 
 def trace_iteration(function: Callable) -> Callable:

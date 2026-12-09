@@ -610,6 +610,7 @@ class SGLangBackendAdapter:
         fail_fast_no_workers: bool = False,
         lora_path: str | None = None,
         engine_url: str | None = None,
+        headers: dict[str, str] | None = None,
     ) -> BackendGenerateResult:
         if (lora_path is None) != (engine_url is None):
             raise ValueError("managed generation requires both a version and an engine endpoint")
@@ -642,16 +643,15 @@ class SGLangBackendAdapter:
             if session_id:
                 self._session_endpoints.setdefault(session_id, set()).add(engine_url)
                 self._session_requests.setdefault(session_id, set()).add(request_id)
-        headers = None
         if session_id and (self._args.sglang_router_policy == "consistent_hashing" or self._args.slime_router_sticky):
-            headers = {"X-SMG-Routing-Key": session_id}
+            headers = {**(headers or {}), "X-SMG-Routing-Key": session_id}
         started = time.monotonic()
         try:
             send = self._managed_post if engine_url else post
             output = await send(
                 f"{engine_url or self._router_url}/generate",
                 payload,
-                headers=tracing.inference_headers(headers),
+                headers=headers,
                 fail_fast_no_workers=fail_fast_no_workers,
             )
         except httpx.HTTPStatusError as error:

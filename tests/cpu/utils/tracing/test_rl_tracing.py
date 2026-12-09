@@ -380,7 +380,7 @@ def test_sglang_sample_paths_record_mode_and_generation_steps(run, monkeypatch, 
 
     async def generate(args, sample, params, evaluation=False):
         calls.append("generation")
-        assert tracing.inference_headers()["traceparent"]
+        assert tracing.inject_context()["traceparent"]
         sample.response += " answer"
         sample.status = Sample.Status.COMPLETED
         sample.weight_versions.extend(["v1", "v2", "v1"])
@@ -427,7 +427,7 @@ def test_sglang_sample_paths_record_mode_and_generation_steps(run, monkeypatch, 
     if scores:
         assert scores[0]["parentSpanId"] == record["spanId"]
         assert int(scores[0]["endTimeUnixNano"]) <= int(record["endTimeUnixNano"])
-    assert tracing.inference_headers() is None
+    assert tracing.inject_context() == {}
 
 
 def test_real_batched_reward_entrypoint_records_one_score(run, monkeypatch):
@@ -1132,7 +1132,7 @@ def test_sample_calls_keep_identity_and_generation_history_across_steps(run):
     @hooks.trace_rollout_sample(args_arg="args", sample_arg="value")
     async def process(args, value, mode):
         hooks.record_sample_mode(mode)
-        headers.append(tracing.inference_headers())
+        headers.append(tracing.inject_context())
         if mode in ("generate", "resume_generate"):
             value.response += "partial"
             value.response_length += 1
@@ -1335,34 +1335,33 @@ def test_validator_accepts_reward_batch_parented_to_sample(run):
     validate(root)
 
 
-def test_inference_headers_use_explicit_parent_without_mutating_routing(run, monkeypatch):
+def test_inject_context_mutates_headers_and_preserves_routing(run, monkeypatch):
     from opentelemetry.trace import get_current_span
     from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 
     args, _ = run
     headers = {"X-SMG-Routing-Key": "session-1", "TraceParent": "stale", "tracestate": "stale=state"}
-    assert tracing.inference_headers(headers) is headers
-    parent = tracing.Stage("rl.rollout.sample")
-    try:
-        with tracing.inference_context(parent):
-            carrier = tracing.inference_headers(headers)
-            context = get_current_span(TraceContextTextMapPropagator().extract(carrier)).get_span_context()
-            assert context.trace_id == parent.span.get_span_context().trace_id
-            assert context.span_id == parent.span.get_span_context().span_id
-            assert carrier["X-SMG-Routing-Key"] == "session-1"
-            assert "TraceParent" not in carrier and "tracestate" not in carrier
-            assert headers["TraceParent"] == "stale"
-            with tracing.inference_context(None):
-                assert tracing.inference_headers() is None
-            assert tracing.inference_headers()["traceparent"] == carrier["traceparent"]
-            monkeypatch.setenv("RL_LENS_ENABLED", "0")
-            assert tracing.inference_headers(headers) is headers
-            monkeypatch.setenv("RL_LENS_ENABLED", "1")
-        assert tracing.inference_headers() is None
-    finally:
-        parent.end()
-    with tracing.inference_context(parent):
-        assert tracing.inference_headers() is None
+    assert tracing.inject_context() == {}
+    assert tracing.inject_context(None) == {}
+    assert tracing.inject_context(headers) is headers
+    assert headers["TraceParent"] == "stale"
+    with tracing.stage("rl.rollout.sample") as parent:
+        assert tracing.inject_context(headers) is headers
+        context = get_current_span(TraceContextTextMapPropagator().extract(headers)).get_span_context()
+        assert context.trace_id == parent.span.get_span_context().trace_id
+        assert context.span_id == parent.span.get_span_context().span_id
+        assert headers["X-SMG-Routing-Key"] == "session-1"
+        assert "TraceParent" not in headers and "tracestate" not in headers
+        with tracing.stage("custom.child"):
+            explicit = tracing.inject_context(parent=parent)
+            assert explicit["traceparent"] == headers["traceparent"]
+        monkeypatch.setenv("RL_LENS_ENABLED", "0")
+        untouched = {"TraceParent": "original"}
+        assert tracing.inject_context(untouched, parent=parent) is untouched
+        assert untouched == {"TraceParent": "original"}
+        monkeypatch.setenv("RL_LENS_ENABLED", "1")
+    assert tracing.inject_context() == {}
+    assert tracing.inject_context(parent=parent) == {}
 
 
 def test_concurrent_generation_requests_inherit_their_own_sample(run):
@@ -1380,9 +1379,9 @@ def test_concurrent_generation_requests_inherit_their_own_sample(run):
             if entered == 2:
                 ready.set()
             await ready.wait()
-            carriers[value.index] = tracing.inference_headers({"X-SMG-Routing-Key": str(value.index)})
+            carriers[value.index] = tracing.inject_context({"X-SMG-Routing-Key": str(value.index)})
             await asyncio.sleep(0)
-            assert tracing.inference_headers()["traceparent"] == carriers[value.index]["traceparent"]
+            assert tracing.inject_context()["traceparent"] == carriers[value.index]["traceparent"]
             return value
 
         values = [sample(), sample()]
@@ -1390,7 +1389,7 @@ def test_concurrent_generation_requests_inherit_their_own_sample(run):
             value.index = index
         tasks = [asyncio.create_task(generate(None, args, value)) for value in values]
         await asyncio.gather(*tasks)
-        assert tracing.inference_headers() is None
+        assert tracing.inject_context() == {}
 
     asyncio.run(execute())
     records = spans(root, "rl.rollout.sample")
@@ -1407,14 +1406,14 @@ def test_generation_context_resets_after_failure(run, failure):
 
     @hooks.trace_rollout_sample(args_arg="args", sample_arg="value")
     async def generate(state, args, value):
-        assert tracing.inference_headers()["traceparent"]
+        assert tracing.inject_context()["traceparent"]
         value.weight_versions = ["v1"]
         raise failure("generation failed")
 
     async def execute():
         with pytest.raises(failure, match="generation failed"):
             await generate(None, args, sample())
-        assert tracing.inference_headers() is None
+        assert tracing.inject_context() == {}
 
     asyncio.run(execute())
     (record,) = spans(root, "rl.rollout.sample")
@@ -2429,6 +2428,7 @@ def test_agent_callback_preserves_its_call_or_falls_back_to_its_session(run):
     from opentelemetry.sdk.trace import TracerProvider
     from opentelemetry.sdk.trace.export import SimpleSpanProcessor
     from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+    from opentelemetry.trace import get_current_span
     from opentelemetry.trace.propagation.tracecontext import TraceContextTextMapPropagator
 
     from relax.agentic.pipeline import SessionSpec
@@ -2445,8 +2445,6 @@ def test_agent_callback_preserves_its_call_or_falls_back_to_its_session(run):
     propagator = TraceContextTextMapPropagator()
 
     async def simulate_session(sid):
-        rollout = tracing.current_stage()
-
         session = SimpleNamespace(
             session_id=sid,
             observation=SimpleNamespace(calls={}),
@@ -2465,21 +2463,19 @@ def test_agent_callback_preserves_its_call_or_falls_back_to_its_session(run):
             propagator.inject(callback)
             callback["tracestate"] = "vendor=local"
             foreign = dict(traceparent="00-" + "1" * 32 + "-" + "2" * 16 + "-01", tracestate="wrong=foreign")
-            for incoming, forwarded in [
-                (callback, True),
-                (None, False),
-                (foreign, False),
-                ({"traceparent": "bad", "tracestate": "wrong=bad"}, False),
+            for incoming, expected, tracestate in [
+                (callback, app.get_span_context(), "vendor=local"),
+                (None, agent.agent_span.span.get_span_context(), None),
+                (foreign, get_current_span(propagator.extract(foreign)).get_span_context(), "wrong=foreign"),
+                ({"traceparent": "bad", "tracestate": "wrong=bad"}, agent.agent_span.span.get_span_context(), None),
             ]:
-                with agent.inference_context(incoming):
-                    await asyncio.sleep(0)
-                    carrier = tracing.inference_headers({"X-SMG-Routing-Key": sid})
-                    assert carrier["X-SMG-Routing-Key"] == sid
-                    assert carrier.get("tracestate") == ("vendor=local" if forwarded else None)
-                    with tracer.start_as_current_span("Req", context=propagator.extract(carrier)) as req:
-                        expected = app if forwarded else agent.agent_span.span
-                        assert req.parent.span_id == expected.get_span_context().span_id
-                        assert req.parent.trace_id == rollout.span.get_span_context().trace_id
+                await asyncio.sleep(0)
+                carrier = {}
+                agent.inject_context(carrier, incoming)
+                assert carrier.get("tracestate") == tracestate
+                with tracer.start_as_current_span("Req", context=propagator.extract(carrier)) as req:
+                    assert req.parent.span_id == expected.span_id
+                    assert req.parent.trace_id == expected.trace_id
             app.set_attribute("session", sid)
         agent.record_step(0)
         agent.finish(success=True, observation=session.observation)

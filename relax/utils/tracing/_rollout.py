@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, Callable, Literal, TypeVar, cast
 
 from relax.utils.agentic_obs.writers import best_effort
 from relax.utils.logging_utils import get_logger
-from relax.utils.tracing._runtime import enabled, inference_context, iteration_attributes, model_name, stages
+from relax.utils.tracing._runtime import enabled, iteration_attributes, model_name, stages
 from relax.utils.tracing._sample_data import _export_id, _iter_samples
 
 
@@ -51,7 +51,7 @@ def trace_rollout_sample(*, args_arg: str, sample_arg: str) -> Callable[[_F], _F
             )
             if trace is None:
                 return await function(*args, **kwargs)
-            with trace.span, inference_context(trace.span):
+            with trace.span:
                 token = _CURRENT_SAMPLE.set(trace)
                 results, error = [], None
                 try:

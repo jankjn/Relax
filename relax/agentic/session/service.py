@@ -2793,20 +2793,20 @@ class AgenticSessionShard:
                                 backend_request_id=backend_request_id, step_id=f"iteration:{ir.rollout_id}"
                             )
                         try:
-                            with session.trace.inference_context(ir.trace_headers):
-                                result = await self._generation_backend.generate(
-                                    input_ids=ir.history_rollout_token_prefix + ir.pending_token_delta,
-                                    sampling_params={**ir.sampling_params, "max_new_tokens": remaining_tokens},
-                                    session_id=session.session_id,
-                                    request_id=backend_request_id,
-                                    image_data=ir.history_backend_image_data,
-                                    audio_data=ir.history_backend_audio_data,
-                                    video_data=ir.history_backend_video_data,
-                                    return_logprob=group.rollout_mode == "train" or ir.logprobs,
-                                    collect_score_centering=group.rollout_mode == "train",
-                                    fail_fast_no_workers=router_recovery_enabled,
-                                    **managed_kwargs,
-                                )
+                            result = await self._generation_backend.generate(
+                                headers=session.trace.inject_context(provided=ir.trace_headers),
+                                input_ids=ir.history_rollout_token_prefix + ir.pending_token_delta,
+                                sampling_params={**ir.sampling_params, "max_new_tokens": remaining_tokens},
+                                session_id=session.session_id,
+                                request_id=backend_request_id,
+                                image_data=ir.history_backend_image_data,
+                                audio_data=ir.history_backend_audio_data,
+                                video_data=ir.history_backend_video_data,
+                                return_logprob=group.rollout_mode == "train" or ir.logprobs,
+                                collect_score_centering=group.rollout_mode == "train",
+                                fail_fast_no_workers=router_recovery_enabled,
+                                **managed_kwargs,
+                            )
                             if session.lora_binding is not None:
                                 result.meta_info["engine_weight_version"] = result.meta_info.get("weight_version")
                                 result.meta_info["weight_version"] = str(session.lora_binding.version_id)

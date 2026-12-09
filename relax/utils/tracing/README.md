@@ -45,8 +45,8 @@ async def generate(self, rollout_id: int, *, trace_headers: dict[str, str] | Non
 
 - `with` 默认在退出时结束 span；手动持有的 span 由其生命周期所有者结束。业务结束后还需整理结果时，先调用 `freeze_end()` 固定结束时间。
 - GPU 结果需要延后读取时，使用 `end_on_exit=False`，后台读取完成后写入结果并调用 `end()`；失败和关闭路径也须收尾。采集不能在训练热路径增加 `.item()`、`.tolist()` 或同步等待。
-- 跨 Ray、进程或请求边界时，通过 `headers()`／`current_headers()` 传出上下文，通过 `parent_headers` 接入。推理请求使用 `inference_headers()` 合并请求头，保留路由信息。
-- 常驻任务需要在实际执行范围内建立对应请求的上下文；后续调用不会自动更新它，已退出上下文的 span 也不会自动成为父级。
+- 跨 Ray、进程或请求边界时，通过 `headers()`／`current_headers()` 传出上下文，通过 `parent_headers` 接入。推理请求使用 `inject_context(headers)` 从当前 Stage 或显式指定的 `parent` 原地注入请求头并返回该字典，省略 `headers` 时新建字典，保留路由信息。
+- 常驻任务使用生命周期所有者持有的 Stage 显式生成请求 headers，避免依赖任务创建时继承的上下文。
 - 进程角色和固定拓扑在进程初始化时登记；操作输入、结果和动态 step 放在 span 上。run/job 配置由 SDK 初始化并传播。
 
 ## 可选依赖与容错
