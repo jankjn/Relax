@@ -625,7 +625,11 @@ def test_restart_has_new_run_identity(run):
     assert previous != tracing.run_id()
 
 
-def test_agent_trace_preserves_branches_attempts_and_cross_step_identity(run):
+@pytest.mark.parametrize(
+    "histories,versions",
+    [([[], []], []), ([["7"], ["7"]], ["7"]), ([["7", "8", None, ""], ["8", "9"]], ["7", "8", "9"])],
+)
+def test_agent_trace_preserves_branches_attempts_and_cross_step_identity(run, histories, versions):
     from relax.agentic.pipeline import SessionSpec
     from relax.utils.tracing.agentic import SessionTrace
 
@@ -712,7 +716,11 @@ def test_agent_trace_preserves_branches_attempts_and_cross_step_identity(run):
             {
                 "name": "first",
                 "sample_payload": Sample(
-                    sample_export_id=11, response_length=3, reward=0.0, prompt_id="question-A"
+                    sample_export_id=11,
+                    response_length=3,
+                    reward=0.0,
+                    prompt_id="question-A",
+                    weight_versions=histories[0],
                 ).to_dict(),
             },
         ),
@@ -720,7 +728,9 @@ def test_agent_trace_preserves_branches_attempts_and_cross_step_identity(run):
             "c",
             {
                 "name": "second",
-                "sample_payload": Sample(sample_export_id=12, response_length=3, prompt_id="question-A").to_dict(),
+                "sample_payload": Sample(
+                    sample_export_id=12, response_length=3, prompt_id="question-A", weight_versions=histories[1]
+                ).to_dict(),
             },
         ),
     ]
@@ -735,12 +745,18 @@ def test_agent_trace_preserves_branches_attempts_and_cross_step_identity(run):
         asyncio.run(score(args, Sample.from_dict(payload["sample_payload"])))
     (detail,) = spans(root, "rl.rollout.sample")
     scores = spans(root, "rl.reward.score")
+    assert "rl.model.version" not in attrs(detail)
+    if versions:
+        assert attrs(detail)["rl.model.versions"] == {"values": [{"stringValue": v} for v in versions]}
+    else:
+        assert "rl.model.versions" not in attrs(detail)
     assert "rl.prompt.id" not in attrs(detail)
     rows = [row for b in scores for row in artifact(b, "rl.reward.results")]
     assert {(r["export_id"], r["value"]) for r in rows} == {("11", 1.1), ("12", 1.2)}
     record = spans(root)[0]
     assert identity["span_id"] == record["spanId"]
-    assert "rl.step.id" not in attrs(record)
+    assert attrs(record)["rl.step.id"] == "0"
+    assert attrs(detail)["rl.step.id"] == "0"
     assert attrs(record)["rl.session.turn_count"] == "1"
     assert attrs(record)["rl.session.export_count"] == "2"
     assert "rl.batch.id" not in attrs(detail)
@@ -2515,7 +2531,7 @@ def test_prefetched_agent_keeps_first_parent_when_consumed_later(run, batch_pare
     agent.record_config(input_payload={}, sampling_params=session.session_sampling_params)
     with rollout_scope(args, 1) if batch_parent else tracing.stage("custom.prepare", step=1):
         agent.record_step(1)
-        agent.record_step(1)
+        agent.record_step(2)
         agent.finish(success=True, observation=session.observation)
     parent_name = "rl.rollout.generate" if batch_parent else "custom.prepare"
     roots = {attrs(s)["rl.step.id"]: s for s in spans(root, parent_name)}

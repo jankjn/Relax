@@ -94,7 +94,7 @@ class SessionTrace:
             return
         spec, group = self._spec, self._group
         self.session_id = spec.session_id
-        self.steps: set[int] = set()
+        self.step: int | None = None
         self.exports: list[dict[str, Any]] = []
         self.version: str | None = None
         self.states: list[dict[str, Any]] = []
@@ -110,7 +110,11 @@ class SessionTrace:
             purpose=purpose,
             parent=None,
             parent_headers=spec.trace_headers,
-            attributes={"rl.session.id": self.session_id, "rl.sample.generate.type": "agentic"},
+            attributes={
+                "rl.session.id": self.session_id,
+                "rl.sample.generate.type": "agentic",
+                "rl.model.version": None,
+            },
         )
         self.agent_span = stages.agent_run(
             agent_name=self._args.agent_command,
@@ -157,9 +161,9 @@ class SessionTrace:
 
     @best_effort
     def record_step(self, step: int) -> None:
-        if self.sample_span is None:
+        if self.sample_span is None or self.step is not None:
             return
-        self.steps.add(step)
+        self.step = step
 
     @best_effort
     def record_execution_end(self, error: BaseException | None) -> None:
@@ -193,16 +197,19 @@ class SessionTrace:
         end_time = time.time()
         self.exports = []
         histories = [payload["sample_payload"].get("weight_versions") for _, payload in prepared]
-        versions = {
-            str(version) for history in histories if history for version in history if version not in (None, "")
-        }
+        versions = list(
+            dict.fromkeys(
+                str(version) for history in histories if history for version in history if version not in (None, "")
+            )
+        )
+        if versions:
+            self.sample_span.set("rl.model.versions", versions)
         if (
             histories
             and all(history and all(v not in (None, "") for v in history) for history in histories)
             and len(versions) == 1
         ):
             self.version = next(iter(versions))
-            self.sample_span.set("rl.model.version", self.version)
         for state_hash, payload in prepared:
             sample = payload["sample_payload"]
             metadata = sample.setdefault("metadata", {})
@@ -230,12 +237,12 @@ class SessionTrace:
             return
         calls = list(observation.calls.values()) if observation is not None else []
         committed = [call for call in calls if call.get("response_messages") is not None]
-        self.agent_span.set("rl.rollout.assignment", "assigned" if self.steps else "unassigned")
+        self.agent_span.set("rl.rollout.assignment", "assigned" if self.step is not None else "unassigned")
         if observation is not None:
             self.agent_span.set("rl.session.turn_count", len(committed))
         self.agent_span.set("rl.session.export_count", len(self.exports))
-        if len(self.steps) == 1:
-            for key, value in iteration_attributes(next(iter(self.steps))).items():
+        if self.step is not None:
+            for key, value in iteration_attributes(self.step).items():
                 self.agent_span.set(key, value)
         if (
             observation is not None
@@ -313,8 +320,8 @@ class SessionTrace:
                     node = nodes.get(node["parent_hash"])
             if responses:
                 self.sample_span.data("rl.sample.response", responses)
-            if len(self.steps) == 1:
-                for key, value in iteration_attributes(next(iter(self.steps))).items():
+            if self.step is not None:
+                for key, value in iteration_attributes(self.step).items():
                     self.sample_span.set(key, value)
         finally:
             if self.agent_span is not None:
