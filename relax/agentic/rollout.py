@@ -51,7 +51,6 @@ from relax.utils.agentic_obs import agentic_obs_enabled
 from relax.utils.logging_utils import get_logger
 from relax.utils.metrics.metric_utils import finalize_rollout_explicit_metric_values
 from relax.utils.profile_utils import start_sglang_profile, stop_sglang_profile
-from relax.utils.tracing import enabled as rl_tracing_enabled
 from relax.utils.tracing import iteration_context, trace_iteration
 from relax.utils.tracing.decorators import trace_filter_function
 from relax.utils.training.eval_config import EvalDatasetConfig
@@ -1244,7 +1243,6 @@ def _build_eval_samples(
             system_prompt=args.system_prompt,
             custom_prompt_func=custom_prompt_func,
             record_source=agentic_obs_enabled(args),
-            record_prompt_id=rl_tracing_enabled(),
             source_split="eval",
         )
         samples = []
@@ -1267,7 +1265,6 @@ def _build_eval_samples(
         resources.shutdown()
 
 
-@trace_iteration
 async def eval_rollout(args, rollout_id: int) -> RolloutFnEvalOutput:
     recorder = StageRecorder(args, rollout_mode="eval")
     group_ids: set[str] = set()
