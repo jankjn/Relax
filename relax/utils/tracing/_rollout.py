@@ -94,7 +94,7 @@ class _SampleTrace:
             model_name=model_name(args),
             purpose="evaluation" if evaluation else "training",
             inherit_step=True,
-            attributes={"rl.model.version": None},
+            attributes={"rl.model.version": None, "rl.sample.generate.type": "sglang"},
         )
         if sample.prompt is not None:
             self.span.data("rl.sample.input", sample.prompt)
@@ -104,7 +104,7 @@ class _SampleTrace:
             step = iteration_attributes().get("rl.step.id")
             if step is not None:
                 self.sample.metadata.setdefault("_rl_generation_start_step", step)
-        self.span.set("rl.sample.mode", mode)
+        self.span.set("rl.sample.generation.mode", mode)
 
     @best_effort
     def finish(self, results: list[Sample], error: BaseException | None) -> None:
@@ -114,7 +114,7 @@ class _SampleTrace:
         responses = [
             {
                 "export_id": _export_id(result),
-                "text": result.response,
+                "messages": [{"role": "assistant", "content": result.response}],
                 "status": result.status.value,
             }
             for result in samples

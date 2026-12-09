@@ -401,11 +401,12 @@ def test_sglang_sample_paths_record_mode_and_generation_steps(run, monkeypatch, 
     (record,) = spans(root, "rl.rollout.sample")
     assert record["parentSpanId"] == parent.span.get_span_context().span_id.to_bytes(8, "big").hex()
     assert attrs(record)["rl.sample.id"] == str(value.index)
+    assert attrs(record)["rl.sample.generate.type"] == "sglang"
     assert "_rl_sample_id" not in value.metadata
     if mode == "skipped":
-        assert "rl.sample.mode" not in attrs(record)
+        assert "rl.sample.generation.mode" not in attrs(record)
     else:
-        assert attrs(record)["rl.sample.mode"] == mode
+        assert attrs(record)["rl.sample.generation.mode"] == mode
     assert attrs(record)["rl.step.id"] == "7"
     assert "rl.model.version" not in attrs(record)
     if mode == "skipped":
@@ -1123,7 +1124,11 @@ def test_sample_calls_keep_identity_and_generation_history_across_steps(run):
         assert len(spans(root, "rl.rollout.sample")) == step + 1
         value = copy.deepcopy(value)  # Buffer serialization does not preserve object identity.
     records = spans(root, "rl.rollout.sample")
-    assert [attrs(record)["rl.sample.mode"] for record in records] == ["generate", "resume_generate", "reuse"]
+    assert [attrs(record)["rl.sample.generation.mode"] for record in records] == [
+        "generate",
+        "resume_generate",
+        "reuse",
+    ]
     assert [attrs(record)["rl.sample.status"] for record in records] == ["aborted", "completed", "completed"]
     assert {attrs(record)["rl.sample.id"] for record in records} == {"0"}
     assert "_rl_sample_id" not in value.metadata
@@ -1226,7 +1231,7 @@ def test_aborted_sample_call_ends_with_known_response(run):
     asyncio.run(generate(args, value))
     (detail,) = spans(root, "rl.rollout.sample")
     assert attrs(detail)["rl.sample.status"] == "aborted"
-    assert artifact(detail, "rl.sample.response")[0]["text"] == value.response
+    assert artifact(detail, "rl.sample.response")[0]["messages"] == [{"role": "assistant", "content": value.response}]
     assert artifact(detail, "rl.sample.response")[0]["status"] == "aborted"
 
 
@@ -2516,6 +2521,7 @@ def test_prefetched_agent_keeps_first_parent_when_consumed_later(run, batch_pare
     roots = {attrs(s)["rl.step.id"]: s for s in spans(root, parent_name)}
     (detail,) = spans(root, "rl.rollout.sample")
     assert detail["parentSpanId"] == roots["0"]["spanId"]
+    assert attrs(detail)["rl.sample.generate.type"] == "agentic"
     assert not detail.get("links")
     assert "rl.batch.id" not in attrs(detail)
     assert "rl.sample.memberships" not in attrs(detail)
