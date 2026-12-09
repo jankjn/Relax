@@ -1466,7 +1466,7 @@ async def eval_rollout_single_dataset(
         # group_rm mode: group samples by prompt and use generate_and_rm_group
         # so that the RM can see all responses for the same prompt together.
         tasks = []
-        for prompt_sample in dataset.samples:
+        for _i, prompt_sample in enumerate(dataset.samples):
             group = []
             for j in range(dataset_cfg.n_samples_per_eval_prompt):
                 sample = copy.deepcopy(prompt_sample)
@@ -1503,7 +1503,7 @@ async def eval_rollout_single_dataset(
         pbar.close()
     else:
         tasks = []
-        for prompt_sample in dataset.samples:
+        for _i, prompt_sample in enumerate(dataset.samples):
             for j in range(dataset_cfg.n_samples_per_eval_prompt):
                 sample = copy.deepcopy(prompt_sample)
                 sample.index = sample_index

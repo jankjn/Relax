@@ -242,12 +242,11 @@ class Actor(Base):
             raise RuntimeError("Actor stopped before all training steps finished")
 
     def _wait_for_rollout_data(self) -> bool:
-        """Check rollout partitions once, then wait for colocate barriers if
-        ready.
+        """Wait for rollout data to be ready in async colocate mode.
 
         Returns:
             True if data is ready and training can proceed,
-            False after a one-second delay if partitions are missing (caller should retry)
+            False if should continue waiting (caller should skip this iteration)
         """
         partition_list = run(self.data_system_client.async_get_partition_list())
         if not partition_list or not all(
@@ -320,6 +319,7 @@ class Actor(Base):
                 refs = self.actor_model.async_train(self.step, trace_headers=span.headers())
             ray.get(refs)
         if self.config.fully_async and not self.config.hybrid:
+            # Save model checkpoint if needed
             self._maybe_save_model()
         return True
 

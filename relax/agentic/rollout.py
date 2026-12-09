@@ -238,7 +238,9 @@ async def _run_group(
             return None
         if opd_manager is None:
             return scored_group
-        await opd_manager.prefill(scored_group.samples)
+        from relax.engine.rollout.sglang_rollout import _encode_multimodal_inputs
+
+        await opd_manager.prefill(scored_group.samples, _encode_multimodal_inputs)
         return scored_group
     except BaseException as error:
         reward_domain.discard_group_progress(stream)

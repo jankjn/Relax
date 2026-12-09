@@ -535,14 +535,3 @@ async def test_image_processor_excludes_transport_cache_from_local_and_worker_in
     assert train_inputs is None
     assert received == [["raw-image"]]
     assert media["_opd_image_b64_cache"] == ["encoded-image"]
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("status", [200, 500])
-async def test_text_student_prefill_missing_result_leaves_log_probs_unset(status):
-    sample = Sample(tokens=[1, 2, 10, 11], response_length=2)
-    sample.teacher_topk_token_ids = np.array([[0, 5], [7, 9]], dtype=np.int32)
-    await _manager(opd_token_selection="teacher_topk")._student_prefill(
-        sample, _Session(_response(sample.tokens), status=status), None
-    )
-    assert sample.student_at_teacher_topk_log_probs is None

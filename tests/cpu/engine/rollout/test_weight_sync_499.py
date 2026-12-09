@@ -349,10 +349,6 @@ async def test_old_partition_is_paid_before_current(monkeypatch, max_staleness, 
     assert state.last_step_current_deficit == expected_deficit
 
 
-def _eval_cache_key(args, cfg):
-    return cfg.cache_key + (args.hf_checkpoint, args.apply_chat_template)
-
-
 @pytest.mark.parametrize("group_rm", [False, True])
 @pytest.mark.asyncio
 async def test_eval_excludes_aborted_scored_and_unscored_samples(monkeypatch, group_rm):
@@ -387,7 +383,7 @@ async def test_eval_excludes_aborted_scored_and_unscored_samples(monkeypatch, gr
     rewards = [{"eval_score": 99}, None, {"eval_score": 1}, {"eval_score": 2}, None]
     dataset = SimpleNamespace(samples=[Sample(prompt="x") for _ in states])
     monkeypatch.setattr(sglang_rollout, "prepare_model_maybe_update_args", lambda *_args, **_kwargs: None)
-    monkeypatch.setitem(sglang_rollout.EVAL_PROMPT_DATASET, _eval_cache_key(args, cfg), dataset)
+    monkeypatch.setitem(sglang_rollout.EVAL_PROMPT_DATASET, cfg.cache_key + (args.hf_checkpoint, False), dataset)
 
     async def generate(args, sample, sampling_params, evaluation=False):
         sample.status = states[sample.index]
@@ -432,7 +428,7 @@ async def test_eval_discards_whole_aborted_reward_group(monkeypatch):
     monkeypatch.setattr(sglang_rollout, "prepare_model_maybe_update_args", lambda *_args, **_kwargs: None)
     monkeypatch.setitem(
         sglang_rollout.EVAL_PROMPT_DATASET,
-        _eval_cache_key(args, cfg),
+        cfg.cache_key + (args.hf_checkpoint, False),
         SimpleNamespace(samples=[Sample(prompt="x")]),
     )
 
@@ -485,7 +481,7 @@ async def test_eval_keeps_original_complete_prompt_groups(monkeypatch, group_rm,
     monkeypatch.setattr(sglang_rollout, "prepare_model_maybe_update_args", lambda *_args, **_kwargs: None)
     monkeypatch.setitem(
         sglang_rollout.EVAL_PROMPT_DATASET,
-        _eval_cache_key(args, cfg),
+        cfg.cache_key + (args.hf_checkpoint, False),
         SimpleNamespace(samples=[Sample(prompt="A"), Sample(prompt="B")]),
     )
 

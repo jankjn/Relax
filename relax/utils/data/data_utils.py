@@ -896,7 +896,10 @@ class BaseDataset(abc.ABC):
 
         source = (
             snapshot_source(
-                data, metadata_key=self.metadata_key, split=self.source_split, copy_payload=self.record_source
+                data,
+                metadata_key=self.metadata_key,
+                split=getattr(self, "source_split", "train"),
+                copy_payload=self.record_source,
             )
             if isinstance(data, SourceRow)
             else None
