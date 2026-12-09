@@ -175,7 +175,7 @@ def test_worker_uses_propagated_configuration_and_parent(monkeypatch, tmp_path):
     with tracing.stages.rollout_generate(step=3) as parent:
         assert parent.span is not None
         headers = parent.headers()
-    repo = Path(__file__).resolve().parents[3]
+    repo = Path(__file__).resolve().parents[4]
     environment = {key: value for key, value in os.environ.items() if not key.startswith(("RL_LENS_", "OTEL_"))}
     environment.update(get_runtime_envs())
     subprocess.run(

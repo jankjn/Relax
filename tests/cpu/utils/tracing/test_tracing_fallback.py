@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 
-_ROOT = Path(__file__).resolve().parents[3]
+_ROOT = Path(__file__).resolve().parents[4]
 
 
 def test_missing_rl_lens_keeps_public_adapters_inert() -> None:
