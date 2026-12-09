@@ -11,7 +11,6 @@ from contextvars import ContextVar
 from functools import wraps
 from typing import TYPE_CHECKING, Any, Callable, Literal, TypeVar, cast
 
-from relax.utils.agentic_obs.source import sample_prompt_id
 from relax.utils.agentic_obs.writers import best_effort
 from relax.utils.logging_utils import get_logger
 from relax.utils.tracing._runtime import enabled, inference_context, iteration_attributes, model_name, stages
@@ -94,7 +93,7 @@ class _SampleTrace:
             model_name=model_name(args),
             purpose="evaluation" if evaluation else "training",
             inherit_step=True,
-            attributes={"rl.model.version": None, "rl.prompt.id": sample_prompt_id(sample)},
+            attributes={"rl.model.version": None},
         )
         if sample.prompt is not None:
             self.span.data("rl.sample.input", sample.prompt)

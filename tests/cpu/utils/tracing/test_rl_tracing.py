@@ -693,9 +693,7 @@ def test_agent_trace_preserves_branches_attempts_and_cross_step_identity(run, hi
     from relax.agentic.runner.ipc import SessionInput
     from relax.utils.types import Sample
 
-    (spec,) = _build_session_specs(
-        [Sample(prompt="task", prompt_id="question-A")], session_ids=["session"], include_input_payload=True
-    )
+    (spec,) = _build_session_specs([Sample(prompt="task")], session_ids=["session"], include_input_payload=True)
     session_input = SessionInput("session", "train", "group", input_payload=spec.input_payload)
     assert session_input.to_agent_payload() == {"messages": [{"role": "user", "content": "task"}]}
     trace = SessionTrace(
@@ -723,7 +721,6 @@ def test_agent_trace_preserves_branches_attempts_and_cross_step_identity(run, hi
                     sample_export_id=11,
                     response_length=3,
                     reward=0.0,
-                    prompt_id="question-A",
                     weight_versions=histories[0],
                 ).to_dict(),
             },
@@ -733,7 +730,7 @@ def test_agent_trace_preserves_branches_attempts_and_cross_step_identity(run, hi
             {
                 "name": "second",
                 "sample_payload": Sample(
-                    sample_export_id=12, response_length=3, prompt_id="question-A", weight_versions=histories[1]
+                    sample_export_id=12, response_length=3, weight_versions=histories[1]
                 ).to_dict(),
             },
         ),
@@ -1127,7 +1124,6 @@ def test_sample_calls_keep_identity_and_generation_history_across_steps(run):
     args, root = run
     value = sample()
     value.index = 0
-    value.prompt_id = "question-before-resume"
     value.prompt = [{"role": "user", "content": "question" * 10000}]
     value.response = ""
     value.response_length = 0
@@ -1165,7 +1161,6 @@ def test_sample_calls_keep_identity_and_generation_history_across_steps(run):
         assert attrs(record)["rl.sample.generation.start_step"] == "0"
         assert "rl.sample.memberships" not in attrs(record) and not record.get("links")
         assert artifact(record, "rl.sample.input") == value.prompt
-        assert attrs(record)["rl.prompt.id"] == value.prompt_id
     assert len({carrier["traceparent"] for carrier in headers}) == 3
     assert len({artifact(record, "rl.sample.response")[0]["export_id"] for record in records}) == 1
 
@@ -2089,11 +2084,7 @@ def test_framework_rollout_owns_multiple_submissions(run, evaluation):
     args, root = run
     path = root.parent / "questions.jsonl"
     path.write_text('{"text":"What is 2+2?"}\n{"text":"What is 3+3?"}\n')
-    dataset = Dataset(
-        str(path), None, None, None, record_prompt_id=True, source_split="eval" if evaluation else "train"
-    )
-    prompt_ids = {s.prompt_id for s in dataset.samples}
-    assert len(prompt_ids) == 2 and all(re.fullmatch(r"prompt_[0-9a-f]{64}", p) for p in prompt_ids)
+    dataset = Dataset(str(path), None, None, None)
     values = [copy.deepcopy(s) for _ in range(2) for s in dataset.samples]
     for i, value in enumerate(values):
         value.index = i
@@ -2140,9 +2131,6 @@ def test_framework_rollout_owns_multiple_submissions(run, evaluation):
     assert not spans(root, "rl.reward.batch")
     scores = spans(root, "rl.reward.score")
     assert len(scores) == 4
-    answers = {attrs(item)["rl.sample.index"]: attrs(item)["rl.prompt.id"] for item in details}
-    assert len(answers) == 4
-    assert all(list(answers.values()).count(prompt_id) == 2 for prompt_id in prompt_ids)
     expected_rewards = {_sample_data._export_id(value): float(value.response in ("4", "6")) for value in values}
     for score in scores:
         (row,) = artifact(score, "rl.reward.results")

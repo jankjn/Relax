@@ -899,7 +899,6 @@ class BaseDataset(abc.ABC):
                 data,
                 metadata_key=self.metadata_key,
                 split=getattr(self, "source_split", "train"),
-                copy_payload=self.record_source,
             )
             if isinstance(data, SourceRow)
             else None
@@ -922,8 +921,5 @@ class BaseDataset(abc.ABC):
             teacher_prompt_key=self.teacher_prompt_key,
             teacher_multimodal_keys=self.teacher_multimodal_keys,
         )
-        if source is not None:
-            sample.prompt_id = source["prompt_id"]
-            if self.record_source:
-                sample.agentic_prompt_source = source
+        sample.agentic_prompt_source = source
         return sample
