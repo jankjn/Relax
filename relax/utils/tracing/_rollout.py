@@ -88,13 +88,13 @@ class _SampleTrace:
         group = sample.group_index
         index = sample.index
         self.span = stages.rollout_sample(
-            sample_id=str(index) if index is not None else None,
-            prompt_id=sample_prompt_id(sample),
-            group_id=str(group) if group is not None else None,
+            sample_index=index,
+            group_index=group,
+            type="sglang",
             model_name=model_name(args),
             purpose="evaluation" if evaluation else "training",
             inherit_step=True,
-            attributes={"rl.model.version": None, "rl.sample.generate.type": "sglang"},
+            attributes={"rl.model.version": None, "rl.prompt.id": sample_prompt_id(sample)},
         )
         if sample.prompt is not None:
             self.span.data("rl.sample.input", sample.prompt)

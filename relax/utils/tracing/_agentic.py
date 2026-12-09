@@ -104,29 +104,25 @@ class SessionTrace:
         self._label = spec.label
         purpose = "evaluation" if group.rollout_mode == "eval" else "training"
         self.sample_span = stages.rollout_sample(
-            sample_id=self.session_id,
+            sample_index=spec.index,
+            group_index=spec.group_index,
+            session_id=self.session_id,
             group_id=group.group_id,
+            type="agentic",
             model_name=model_name(self._args),
             purpose=purpose,
             parent=None,
             parent_headers=spec.trace_headers,
-            attributes={
-                "rl.session.id": self.session_id,
-                "rl.sample.generate.type": "agentic",
-                "rl.model.version": None,
-            },
+            attributes={"rl.model.version": None},
         )
         self.agent_span = stages.agent_run(
             agent_name=self._args.agent_command,
+            session_id=self.session_id,
+            group_id=group.group_id,
             parent=self.sample_span,
             inherit_step=False,
             purpose=purpose,
-            attributes={
-                "rl.sample.id": self.session_id,
-                "rl.session.id": self.session_id,
-                "rl.group.id": group.group_id,
-                "rl.group.expected_sessions": len(group.result_cells),
-            },
+            attributes={"rl.group.expected_sessions": len(group.result_cells)},
         )
         self._group = None
         self._spec = None

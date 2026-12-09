@@ -261,7 +261,7 @@ def test_sample_reward_hooks_preserve_identity(monkeypatch, tmp_path):
     score = next(record for record in records if record["name"] == "rl.reward.score")
     assert not score.get("links")
     assert all(record["name"] != "rl.reward.batch" for record in records)
-    assert sample["attributes"]["rl.sample.id"] == str(value.index)
+    assert sample["attributes"]["rl.sample.index"] == value.index
     assert "_rl_sample_id" not in value.metadata
     assert "_rl_source" not in value.metadata
     assert sample["attributes"]["rl.model.name"] == "policy"
@@ -353,6 +353,6 @@ def test_sample_calls_use_their_numeric_step_and_parent(monkeypatch, tmp_path):
     assert len(samples) == 2
     assert [row["attributes"]["rl.step.id"] for row in samples] == [0, 1]
     assert [row["parentSpanId"] for row in samples] == parents
-    assert {row["attributes"]["rl.sample.id"] for row in samples} == {"0"}
+    assert {row["attributes"]["rl.sample.index"] for row in samples} == {0}
     assert "_rl_sample_id" not in value.metadata
     assert all("rl.sample.memberships" not in row["attributes"] for row in samples)

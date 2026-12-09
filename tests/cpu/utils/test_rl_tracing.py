@@ -400,7 +400,7 @@ def test_sglang_sample_paths_record_mode_and_generation_steps(run, monkeypatch, 
         assert asyncio.run(rollout.generate_and_rm(args, value, {})) is value
     (record,) = spans(root, "rl.rollout.sample")
     assert record["parentSpanId"] == parent.span.get_span_context().span_id.to_bytes(8, "big").hex()
-    assert attrs(record)["rl.sample.id"] == str(value.index)
+    assert attrs(record)["rl.sample.index"] == str(value.index)
     assert attrs(record)["rl.sample.generate.type"] == "sglang"
     assert "_rl_sample_id" not in value.metadata
     if mode == "skipped":
@@ -698,7 +698,11 @@ def test_agent_trace_preserves_branches_attempts_and_cross_step_identity(run, hi
     )
     session_input = SessionInput("session", "train", "group", input_payload=spec.input_payload)
     assert session_input.to_agent_payload() == {"messages": [{"role": "user", "content": "task"}]}
-    trace = SessionTrace(args, group=session.group, spec=SessionSpec(session_id="session", label=forest.label))
+    trace = SessionTrace(
+        args,
+        group=session.group,
+        spec=SessionSpec(session_id="session", index=0, group_index=2, label=forest.label),
+    )
     trace.record_config(input_payload=session_input.input_payload, sampling_params=session.session_sampling_params)
     trace.finish(success=True)
     assert spans(root) == []
@@ -757,6 +761,13 @@ def test_agent_trace_preserves_branches_attempts_and_cross_step_identity(run, hi
     assert identity["span_id"] == record["spanId"]
     assert attrs(record)["rl.step.id"] == "0"
     assert attrs(detail)["rl.step.id"] == "0"
+    assert attrs(detail)["rl.sample.index"] == "0"
+    assert attrs(detail)["rl.group.index"] == "2"
+    for span in (record, detail):
+        assert attrs(span)["rl.session.id"] == "session"
+        assert attrs(span)["rl.group.id"] == "group"
+        assert "rl.sample.id" not in attrs(span)
+    assert attrs(record)["rl.group.expected_sessions"] == "1"
     assert attrs(record)["rl.session.turn_count"] == "1"
     assert attrs(record)["rl.session.export_count"] == "2"
     assert "rl.batch.id" not in attrs(detail)
@@ -1146,7 +1157,7 @@ def test_sample_calls_keep_identity_and_generation_history_across_steps(run):
         "reuse",
     ]
     assert [attrs(record)["rl.sample.status"] for record in records] == ["aborted", "completed", "completed"]
-    assert {attrs(record)["rl.sample.id"] for record in records} == {"0"}
+    assert {attrs(record)["rl.sample.index"] for record in records} == {"0"}
     assert "_rl_sample_id" not in value.metadata
     for step, (record, parent) in enumerate(zip(records, parents, strict=True)):
         assert record["parentSpanId"] == f"{parent.span.get_span_context().span_id:016x}"
@@ -1390,7 +1401,7 @@ def test_concurrent_generation_requests_inherit_their_own_sample(run):
     records = spans(root, "rl.rollout.sample")
     assert len(records) == 2
     for record in records:
-        index = int(attrs(record)["rl.sample.id"])
+        index = int(attrs(record)["rl.sample.index"])
         assert carriers[index]["traceparent"].split("-")[1:3] == [record["traceId"], record["spanId"]]
         assert carriers[index]["X-SMG-Routing-Key"] == str(index)
 
@@ -2113,7 +2124,7 @@ def test_framework_rollout_owns_multiple_submissions(run, evaluation):
         call_rollout_fn(lambda *a, **k: asyncio.run(collect()), args, 3, evaluation=evaluation)
     totals = spans(root, "rl.rollout.generate")
     details = spans(root, "rl.rollout.sample")
-    assert sorted(attrs(s)["rl.group.id"] for s in details) == ["0", "0", "1", "1"]
+    assert sorted(attrs(s)["rl.group.index"] for s in details) == ["0", "0", "1", "1"]
     if evaluation:
         assert not totals
         assert all(not s.get("parentSpanId") for s in details)
@@ -2129,7 +2140,7 @@ def test_framework_rollout_owns_multiple_submissions(run, evaluation):
     assert not spans(root, "rl.reward.batch")
     scores = spans(root, "rl.reward.score")
     assert len(scores) == 4
-    answers = {attrs(item)["rl.sample.id"]: attrs(item)["rl.prompt.id"] for item in details}
+    answers = {attrs(item)["rl.sample.index"]: attrs(item)["rl.prompt.id"] for item in details}
     assert len(answers) == 4
     assert all(list(answers.values()).count(prompt_id) == 2 for prompt_id in prompt_ids)
     expected_rewards = {_sample_data._export_id(value): float(value.response in ("4", "6")) for value in values}

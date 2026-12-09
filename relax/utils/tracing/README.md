@@ -61,7 +61,7 @@ decorator 中的 `step`、`parent_headers` 是被装饰函数的参数名。针�
 
 ContextVar 声明靠近所属功能；设置和恢复放在同一执行范围内，并在 `finally` 中恢复。没有对应采集范围时，`record_*` 应直接忽略调用。新采集需求先复用这些边界，不默认增加通用 collector 层。
 
-`rl.sample.generate.type` 区分 `sglang` 和 `agentic` 两种 sample span。普通 SGLang rollout 的 `rl.rollout.sample` 覆盖一次 `generate_and_rm()` 调用，返回、报错或中断时都结束。`rl.sample.id` 直接使用 `Sample.index` 的字符串形式；缓存回流创建新的 span，通过相同 ID 关联；`rl.step.id` 表示本次处理轮次。单样本 reward 和 OPD prefill 包含在该范围内，group reward 位于范围外。Agentic 的 Session 生命周期保持独立。
+`rl.sample.generate.type` 区分 `sglang` 和 `agentic` 两种 sample span。普通 SGLang rollout 的 `rl.rollout.sample` 覆盖一次 `generate_and_rm()` 调用，返回、报错或中断时都结束。`rl.sample.index`、`rl.group.index` 记录实际样本和分组下标；缓存回流创建新的 span，通过相同样本下标关联；`rl.step.id` 表示本次处理轮次。单样本 reward 和 OPD prefill 包含在该范围内，group reward 位于范围外。Agentic 的 Session 生命周期保持独立。
 
 `record_sample_mode()` 在实际分支通过 `rl.sample.generation.mode` 记录 `generate`（首次生成）、`resume_generate`（policy 续跑）、`resume_reward`（仅恢复 reward）或 `reuse`（复用已完成结果）；未到达这些分支时省略模式。`rl.sample.generation.start_step` 记录首次调用 policy generator 的轮次，包括被中断的尝试。对应内部 metadata 随 Sample 保留，缓存和仅恢复 reward 时不更新；历史未知时省略。partition 分配、surplus 和回 buffer 的决定由外层 rollout 调度负责。
 

@@ -147,7 +147,7 @@ def validate(root: Path, min_train_steps: int = 0) -> dict:
             except (KeyError, ValueError, OSError, TypeError) as error:
                 raise ValueError(f"{path}:{line_number}: {error}") from error
     prompts_by_sample = {
-        (attrs["rl.run.id"], attrs["rl.sample.id"]): attrs["rl.prompt.id"]
+        (attrs["rl.run.id"], attrs.get("rl.sample.index", attrs.get("rl.sample.id"))): attrs["rl.prompt.id"]
         for span, attrs, minor in records.values()
         if minor >= 16 and span["name"] == "rl.rollout.sample" and "rl.prompt.id" in attrs
     }
@@ -199,7 +199,9 @@ def validate(root: Path, min_train_steps: int = 0) -> dict:
                 if parent is None or parent[0]["name"] != "rl.weight.sync":
                     raise ValueError("Incorrect weight sync parent")
         if minor >= 16 and name in ("rl.reward.score", "rl.reward.batch"):
-            expected = prompts_by_sample.get((attrs["rl.run.id"], attrs.get("rl.sample.id")))
+            expected = prompts_by_sample.get(
+                (attrs["rl.run.id"], attrs.get("rl.sample.index", attrs.get("rl.sample.id")))
+            )
             prompt = attrs.get("rl.prompt.id")
             if name == "rl.reward.score" and expected is not None and prompt != expected:
                 raise ValueError("Score prompt_id differs from its rollout sample")
