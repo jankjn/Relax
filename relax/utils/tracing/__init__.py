@@ -4,6 +4,8 @@
 
 from importlib import import_module as _import_module
 
+from relax.utils.logging_utils import get_logger as _get_logger
+
 
 try:
     _import_module("rl_lens")
@@ -11,6 +13,11 @@ except ModuleNotFoundError as error:
     if error.name != "rl_lens":
         raise
     _SDK_AVAILABLE = False
+    _get_logger(__name__).info(
+        "RL Lens is not installed; Relax tracing is disabled. "
+        "To enable tracing, run `python -m pip install 'rl-lens[otel]'` in the driver and worker environments, "
+        "then set RELAX_OTEL_ENABLED=true."
+    )
 else:
     _SDK_AVAILABLE = True
 

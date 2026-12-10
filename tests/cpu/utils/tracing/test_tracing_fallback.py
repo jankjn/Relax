@@ -26,7 +26,7 @@ class MissingLens(importlib.abc.MetaPathFinder):
 
 sys.meta_path.insert(0, MissingLens())
 os.environ.update(RL_LENS_ENABLED="true", RL_LENS_RUN_ID="existing", OTEL_SERVICE_NAME="native",
-                  NEMO_LENS_ENABLED="1", MEGATRON_OTEL_ENABLED="1")
+                  NEMO_LENS_ENABLED="1", MEGATRON_OTEL_ENABLED="1", LOG_LEVEL="INFO")
 before = dict(os.environ)
 import relax.utils.tracing as tracing
 from relax.utils.tracing import advantage, agentic, decorators, rollout, service, train
@@ -113,7 +113,12 @@ assert not any(name == "rl_lens" or name.startswith("rl_lens.") for name in sys.
 assert not any(name.startswith("relax.utils.tracing._") for name in sys.modules)
 assert "torch" not in sys.modules and "ray" not in sys.modules
 """
-    subprocess.run([sys.executable, "-c", code], cwd=_ROOT, check=True, timeout=15)
+    result = subprocess.run(
+        [sys.executable, "-c", code], cwd=_ROOT, check=True, timeout=15, capture_output=True, text=True
+    )
+    assert result.stderr.count("RL Lens is not installed; Relax tracing is disabled.") == 1
+    assert "python -m pip install 'rl-lens[otel]'" in result.stderr
+    assert "RELAX_OTEL_ENABLED=true" in result.stderr
 
 
 @pytest.mark.parametrize(
