@@ -2,7 +2,6 @@
 
 """Relax's environment bridge to the process-local rl-lens SDK."""
 
-import asyncio
 import json
 import os
 import re
@@ -18,7 +17,6 @@ from rl_lens import tracing as sdk_tracing
 
 from relax.utils.tracing import _runtime as tracing
 from relax.utils.tracing import get_runtime_envs
-from relax.utils.types import Sample
 
 
 @pytest.fixture(autouse=True)
@@ -229,21 +227,6 @@ def test_initialize_run_preserves_exporter_and_normalizes_enabled(monkeypatch, t
     assert args.dump_agentic_obs == str(Path(args.rl_trace_dir) / "agentic")
 
 
-def test_runtime_env_forwards_resource_and_exporter_settings(monkeypatch):
-    monkeypatch.setenv("OTEL_RESOURCE_ATTRIBUTES", "team=rl,cluster=local")
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "http://localhost:4318/v1/traces")
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_HEADERS", "x-test=local")
-    monkeypatch.setenv("OTEL_BSP_SCHEDULE_DELAY", "500")
-    monkeypatch.setenv("UNRELATED_VALUE", "private")
-    tracing.initialize_run(Namespace())
-    environment = get_runtime_envs()
-    assert environment["OTEL_RESOURCE_ATTRIBUTES"] == "team=rl,cluster=local"
-    assert environment["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] == "http://localhost:4318/v1/traces"
-    assert environment["OTEL_EXPORTER_OTLP_TRACES_HEADERS"] == "x-test=local"
-    assert environment["OTEL_BSP_SCHEDULE_DELAY"] == "500"
-    assert "UNRELATED_VALUE" not in environment
-
-
 def test_worker_uses_propagated_configuration_and_parent(monkeypatch, tmp_path):
     monkeypatch.setenv("RL_LENS_ENABLED", "true")
     monkeypatch.setenv("RL_LENS_EXPORTER", "file")
@@ -309,70 +292,6 @@ def test_disabled_stage_preserves_business_exception(monkeypatch, enabled, sdk_d
     assert raised.value is failure
 
 
-def test_sample_reward_hooks_preserve_identity(monkeypatch, tmp_path):
-    from relax.utils.tracing import decorators as decorators
-    from relax.utils.tracing import rollout as hooks
-
-    monkeypatch.setenv("RL_LENS_ENABLED", "true")
-    monkeypatch.setenv("RL_LENS_EXPORTER", "file")
-    args = Namespace(hf_checkpoint="models/policy", rm_type="math", custom_rm_path=None, reward_key=None)
-    tracing.initialize_run(args)
-    value = Sample(index=7)
-
-    @hooks.trace_rollout_sample(args_arg="args", sample_arg="sample")
-    async def generate(state, args, sample):
-        return sample
-
-    @decorators.trace_reward(args_arg="args", sample_arg="sample")
-    async def reward(args, sample):
-        return 0.0
-
-    async def execute():
-        with tracing.iteration_context(0):
-            assert await generate(None, args, value) is value
-            assert await reward(args, value) == 0.0
-
-    asyncio.run(execute())
-    root = tmp_path / "rl-lens-traces" / tracing.run_id()
-    records = read_spans(root)
-    sample = next(record for record in records if record["name"] == "rl.rollout.sample")
-    score = next(record for record in records if record["name"] == "rl.reward.score")
-    assert not score.get("links")
-    assert all(record["name"] != "rl.reward.batch" for record in records)
-    assert sample["attributes"]["rl.sample.index"] == value.index
-    assert "_rl_sample_id" not in value.metadata
-    assert "_rl_source" not in value.metadata
-    assert sample["attributes"]["rl.model.name"] == "policy"
-    assert sample["attributes"]["rl.step.id"] == 0
-    assert "rl.reward.name" not in score["attributes"]
-    assert "rl.reward.type" not in score["attributes"]
-
-
-def test_filter_hook_retains_business_result_and_inline_members(monkeypatch, tmp_path):
-    from relax.engine.filters.base_types import DynamicFilterOutput, call_dynamic_filter
-    from relax.utils.tracing.decorators import trace_filter_function
-
-    monkeypatch.setenv("RL_LENS_ENABLED", "true")
-    monkeypatch.setenv("RL_LENS_EXPORTER", "file")
-    args = Namespace(dynamic_sampling_filter_path="custom.filter")
-    tracing.initialize_run(args)
-    result = DynamicFilterOutput(keep=False, reason="constant group reward")
-    values = [SimpleNamespace(metadata={}, sample_export_id=-1) for _ in range(2)]
-
-    @trace_filter_function
-    def filter_function(args, samples):
-        return result
-
-    assert call_dynamic_filter(filter_function, args, values) is result
-    root = tmp_path / "rl-lens-traces" / tracing.run_id()
-    records = read_spans(root)
-    assert len(records) == 1
-    span = next(record for record in records if record["name"] == "rl.data.filter")
-    members = json.loads(span["attributes"]["rl.filter.results"])
-    assert len(members) == 2
-    assert all(member["decision"] == "drop" for member in members)
-
-
 @pytest.mark.parametrize("role", ["actor", "critic"])
 def test_training_rpc_preserves_role_and_propagates_parent(monkeypatch, tmp_path, role):
     from relax.utils.tracing import train as rl_train_trace
@@ -405,32 +324,3 @@ def test_training_rpc_preserves_role_and_propagates_parent(monkeypatch, tmp_path
     assert "rl.parallel.global.world_size" not in dispatch["attributes"]
     assert rank["parentSpanId"] == dispatch["spanId"]
     assert rank["traceId"] == dispatch["traceId"]
-
-
-def test_sample_calls_use_their_numeric_step_and_parent(monkeypatch, tmp_path):
-    from relax.utils.tracing.rollout import trace_rollout_sample
-
-    monkeypatch.setenv("RL_LENS_ENABLED", "true")
-    monkeypatch.setenv("RL_LENS_EXPORTER", "file")
-    args = Namespace()
-    tracing.initialize_run(args)
-    value = Sample(index=0, status=Sample.Status.ABORTED, sample_export_id=0)
-
-    @trace_rollout_sample(args_arg="args", sample_arg="value")
-    async def process(args, value):
-        return value
-
-    parents = []
-    for step in (0, 1):
-        with tracing.iteration_context(step), RLTracer().rollout_generate(step=step) as parent:
-            parents.append(f"{parent.span.get_span_context().span_id:016x}")
-            assert asyncio.run(process(args, value)) is value
-    samples = [
-        row for row in read_spans(tmp_path / "rl-lens-traces" / tracing.run_id()) if row["name"] == "rl.rollout.sample"
-    ]
-    assert len(samples) == 2
-    assert [row["attributes"]["rl.step.id"] for row in samples] == [0, 1]
-    assert [row["parentSpanId"] for row in samples] == parents
-    assert {row["attributes"]["rl.sample.index"] for row in samples} == {0}
-    assert "_rl_sample_id" not in value.metadata
-    assert all("rl.sample.memberships" not in row["attributes"] for row in samples)

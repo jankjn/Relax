@@ -635,7 +635,7 @@ def test_resident_task_keeps_call_context_across_steps_and_failure(tmp_path, rol
     from relax.engine.filters.base_types import call_dynamic_filter
     from relax.utils.tracing import flush, initialize_run, stages
     from relax.utils.tracing.decorators import trace_filter_function
-    from scripts.tools.validate_rl_traces import attributes
+    from tests.cpu.utils.tracing._otlp import attributes
 
     args = _obs_args(tmp_path, use_agentic_rollout=True, dynamic_sampling_filter_path="custom.filter")
     initialize_run(args)

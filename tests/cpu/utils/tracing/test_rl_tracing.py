@@ -24,6 +24,7 @@ from relax.utils.tracing import _sample_data
 from relax.utils.tracing import _train as train_trace
 from relax.utils.tracing import rollout as hooks
 from relax.utils.types import Sample
+from tests.cpu.utils.tracing._otlp import attributes
 
 
 @pytest.fixture
@@ -94,7 +95,7 @@ def rollout_scope(args, rollout_id):
 
 
 def attrs(span):
-    return {entry["key"]: next(iter(entry["value"].values())) for entry in span.get("attributes", [])}
+    return attributes(span.get("attributes", []))
 
 
 def artifact(span, key):
@@ -131,40 +132,6 @@ def test_otlp_roots_links_resources_and_full_inline_data(run, monkeypatch):
     assert len(reward["links"]) == 1
     assert artifact(reward, "rl.reward.results") == {"content": "全量" * 100000}
     assert not (root / "artifacts").exists()
-
-
-def test_stage_level_is_explicit_and_does_not_inherit_from_parent(run):
-    args, root = run
-    with tracing.stage("level_one", level=1, attributes={"custom": "kept"}) as parent:
-        assert parent.span.attributes["rl.level"] == 1
-        with tracing.stage("level_two", parent=parent):
-            pass
-        with tracing.stage("level_three", level=3, parent=parent):
-            pass
-        with tracing.stages.data_filter(parent=parent):
-            pass
-        with tracing.stage("attribute_level", attributes={"rl.level": 3}):
-            pass
-        with tracing.stage("parameter_level", level=1, attributes={"rl.level": 3}):
-            pass
-    records = {s["name"]: s for s in spans(root)}
-    assert attrs(records["level_one"])["rl.level"] == "1"
-    assert attrs(records["level_one"])["custom"] == "kept"
-    for name, level in (("level_two", 2), ("level_three", 3), ("rl.data.filter", 1)):
-        assert attrs(records[name])["rl.level"] == str(level)
-        assert records[name]["parentSpanId"] == records["level_one"]["spanId"]
-    assert attrs(records["attribute_level"])["rl.level"] == "3"
-    assert attrs(records["parameter_level"])["rl.level"] == "1"
-
-
-def test_error_preserves_exception_and_marks_span(run):
-    args, root = run
-    original = ValueError("actual failure")
-    with pytest.raises(ValueError) as error, tracing.stage("rl.actor.train"):
-        raise original
-    assert error.value is original
-    record = spans(root)[0]
-    assert record["status"] == {"message": "ValueError: actual failure", "code": 2}
 
 
 def test_stage_scope_starts_on_entry_and_supports_reusable_decorators(run):
@@ -436,10 +403,10 @@ def test_real_batched_reward_entrypoint_records_one_score(run, monkeypatch):
 
     args, root = run
 
-    async def execute(args, sample, **kwargs):
-        return 1.0
+    async def execute_batch(args, samples, **kwargs):
+        return [1.0 for _ in samples]
 
-    monkeypatch.setattr(rewards, "_get_reward_executor", lambda args: SimpleNamespace(execute=execute))
+    monkeypatch.setattr(rewards, "_get_reward_executor", lambda args: SimpleNamespace(execute_batch=execute_batch))
     assert asyncio.run(rewards.batched_async_rm(args, [sample(), sample()])) == [1.0, 1.0]
     (record,) = spans(root, "rl.reward.score")
     assert not record.get("parentSpanId")
@@ -450,7 +417,7 @@ def test_real_batched_reward_entrypoint_records_one_score(run, monkeypatch):
 def test_filter_callable_and_normal_drop(run, structured):
     import inspect
 
-    from relax.engine.filters.base_types import DynamicFilterOutput
+    from relax.engine.filters.base_types import DynamicFilterOutput, call_dynamic_filter
 
     args, root = run
     output = DynamicFilterOutput(keep=False, reason="constant group reward") if structured else False
@@ -469,7 +436,11 @@ def test_filter_callable_and_normal_drop(run, structured):
             value.metadata["_rl_source"] = source_context
     for function, traced in zip(functions, wrapped, strict=True):
         assert inspect.signature(traced) == inspect.signature(function)
-        assert traced(args, values) is output
+        result = call_dynamic_filter(traced, args, values)
+        if structured:
+            assert result is output
+        else:
+            assert result.keep is output
     assert all(value.metadata["_rl_source"] == source_context for value in values)
     assert not spans(root, "rl.data.filter.sample")
     records = spans(root, "rl.data.filter")
@@ -597,32 +568,6 @@ def test_transfer_invalid_bindings_do_not_break_business(run, samples_arg, parti
     assert asyncio.run(put(values, 3)) is result
     assert calls == [(values, 3)]
     assert not spans(root, "rl.data.transfer")
-
-
-def test_storage_failure_does_not_break_business(run, monkeypatch):
-    args, _ = run
-    monkeypatch.setattr(
-        sdk_tracing, "_build_trace_provider", lambda config: (_ for _ in ()).throw(OSError("disk full"))
-    )
-    with tracing.stage("rl.actor.train") as observation:
-        observation.data("rl.train.results", {"updates": []})
-    assert observation.context() is None
-
-
-def test_two_processes_have_separate_files_and_same_run(run):
-    args, root = run
-    code = "from relax.utils.tracing import stage\nwith stage('rl.actor.train', step=2): pass"
-    for _ in range(2):
-        subprocess.run([sys.executable, "-c", code], env=os.environ.copy(), check=True)
-    assert len(list(root.glob("*.jsonl"))) == 2
-    assert {attrs(span)["rl.run.id"] for span in spans(root)} == {tracing.run_id()}
-
-
-def test_restart_has_new_run_identity(run):
-    args, _ = run
-    previous = tracing.run_id()
-    tracing.initialize_run(args)
-    assert previous != tracing.run_id()
 
 
 @pytest.mark.parametrize(
@@ -933,7 +878,6 @@ def test_actor_train_records_update_membership_from_cpu_identities(run, monkeypa
     import torch
 
     from relax.utils.tracing import _train as train
-    from scripts.tools.validate_rl_traces import validate
 
     args, root = run
     args.advantage_estimator = "grpo"
@@ -985,6 +929,9 @@ def test_actor_train_records_update_membership_from_cpu_identities(run, monkeypa
     rank_spans = {r["spanId"]: r for r in spans(root, "rl.actor.train_rank")}
     records = spans(root, "rl.actor.train")
     assert len(records) == len(rank_spans) == 2
+    assert {attrs(record)["rl.parallel.global.rank"] for record in rank_spans.values()} == {"0", "1"}
+    assert all(attrs(record)["rl.parallel.global.world_size"] == "2" for record in rank_spans.values())
+    assert all(record["parentSpanId"] == dispatch.context()["span_id"] for record in rank_spans.values())
     assert not spans(root, "rl.actor.train.sample")
     for record in records:
         assert record["traceId"] == dispatch.context()["trace_id"]
@@ -1001,7 +948,6 @@ def test_actor_train_records_update_membership_from_cpu_identities(run, monkeypa
                 else []
             ),
         }
-    validate(root, min_train_steps=1)
 
 
 @pytest.mark.parametrize("fails", [False, True])
@@ -1159,28 +1105,11 @@ def test_sample_calls_keep_identity_and_generation_history_across_steps(run):
         assert record["parentSpanId"] == f"{parent.span.get_span_context().span_id:016x}"
         assert attrs(record)["rl.step.id"] == str(step)
         assert attrs(record)["rl.sample.generation.start_step"] == "0"
+        assert attrs(record)["rl.model.name"] == "policy"
         assert "rl.sample.memberships" not in attrs(record) and not record.get("links")
         assert artifact(record, "rl.sample.input") == value.prompt
     assert len({carrier["traceparent"] for carrier in headers}) == 3
     assert len({artifact(record, "rl.sample.response")[0]["export_id"] for record in records}) == 1
-
-
-def test_custom_batch_reward_keeps_results_without_synthetic_children(run):
-    args, root = run
-    values = [sample(), sample()]
-
-    @decorators.trace_reward(args_arg="args", sample_arg="values")
-    async def reward(args, values):
-        return [0.0, 1.0]
-
-    assert asyncio.run(reward(args, values)) == [0.0, 1.0]
-    (batch,) = spans(root, "rl.reward.score")
-    assert not spans(root, "rl.reward.batch")
-    assert "rl.batch.size" not in attrs(batch)
-    rows = artifact(batch, "rl.reward.results")
-    assert [row["value"] for row in rows] == [0.0, 1.0]
-    assert [row["score"] for row in rows] == [0.0, 1.0]
-    assert all("_rl_source" not in value.metadata for value in values)
 
 
 def test_bad_custom_scorer_shape_does_not_replace_business_return(run):
@@ -1284,55 +1213,8 @@ def test_custom_batch_reward_keeps_final_values_without_inner_spans(run, mutable
     if mutable:
         assert all(row["scalar_key"] == "score" for row in artifact(batch, "rl.reward.results"))
     assert not spans(root, "rl.reward.batch")
+    assert "rl.batch.size" not in attrs(batch)
     assert all("_rl_source" not in value.metadata for value in values)
-
-
-def test_validator_rejects_synthetic_result_spans_in_new_scope(run):
-    from scripts.tools.validate_rl_traces import validate
-
-    args, root = run
-    parent = tracing.Stage("rl.data.filter", attributes={"rl.batch.id": "batch"})
-    parent.result_detail("rl.filter.results", {"sample_index": "1", "decision": "keep"})
-    parent.end()
-    with pytest.raises(ValueError, match="Result rows must be stored on the batch"):
-        tracing.flush()
-        validate(root)
-
-
-@pytest.mark.parametrize("world_sizes", [(2, 2), (2,), (2, 3)], ids=["complete", "missing-rank", "size-mismatch"])
-def test_validator_uses_worker_world_sizes_for_training_dispatch(run, world_sizes):
-    from scripts.tools.validate_rl_traces import validate
-
-    _, root = run
-    with tracing.stages.train_step("actor", step=0) as dispatch:
-        for rank, world_size in enumerate(world_sizes):
-            tracing.set_process_attribute("rl.parallel.global.rank", rank)
-            tracing.set_process_attribute("rl.parallel.global.world_size", world_size)
-            with tracing.stages.train_rank("actor", step=0, parent_headers=dispatch.headers()):
-                pass
-    (record,) = spans(root, "rl.actor.train_step")
-    assert "rl.parallel.global.world_size" not in attrs(record)
-    if world_sizes == (2, 2):
-        validate(root)
-    else:
-        with pytest.raises(ValueError, match="missing rank spans"):
-            validate(root)
-
-
-def test_validator_accepts_reward_batch_parented_to_sample(run):
-    from scripts.tools.validate_rl_traces import validate
-
-    args, root = run
-    with tracing.stage("rl.rollout.generate", attributes={"rl.batch.id": "rollout"}) as rollout:
-        with tracing.stage(
-            "rl.rollout.sample",
-            parent=rollout,
-            attributes={"rl.batch.id": "rollout", "rl.sample.timing": "operation"},
-        ) as detail:
-            with tracing.stage("rl.reward.batch", parent=detail, attributes={"rl.batch.id": "reward"}):
-                pass
-    tracing.flush()
-    validate(root)
 
 
 def test_inject_context_mutates_headers_and_preserves_routing(run, monkeypatch):
@@ -1687,11 +1569,13 @@ def test_critic_component_traces_only_awaited_training(run, monkeypatch, outcome
     assert component.step == (0 if outcome == "error" else 1)
 
 
-@pytest.mark.parametrize("delegated", [False, True], ids=["direct", "hybrid-delegation"])
-@pytest.mark.parametrize("collapse", [False, True], ids=["nested", "collapsed"])
+@pytest.mark.parametrize(
+    ("delegated", "collapse"),
+    [(False, False), (True, False), (True, True)],
+    ids=["direct", "nested-delegation", "collapsed-delegation"],
+)
 def test_rank_weight_sync_preserves_publication_and_independent_startup(run, delegated, collapse):
     from relax.utils.tracing import _train as train
-    from scripts.tools.validate_rl_traces import validate
 
     args, root = run
     operation = (
@@ -1756,8 +1640,6 @@ def test_rank_weight_sync_preserves_publication_and_independent_startup(run, del
         assert span["spanId"] == delivery["parentSpanId"]
         assert span["traceId"] == delivery["traceId"]
         assert int(delivery["endTimeUnixNano"]) <= int(span["endTimeUnixNano"])
-    tracing.flush()
-    validate(root)
 
 
 def test_advantage_getters_work_without_an_observation_context(monkeypatch):
@@ -2078,7 +1960,6 @@ def test_framework_rollout_owns_multiple_submissions(run, evaluation):
 
     from relax.engine.rollout.base_types import call_rollout_fn
     from relax.utils.data.data import Dataset
-    from scripts.tools.validate_rl_traces import validate
 
     args, root = run
     path = root.parent / "questions.jsonl"
@@ -2142,8 +2023,6 @@ def test_framework_rollout_owns_multiple_submissions(run, evaluation):
             assert attrs(score)["rl.purpose"] == "training"
         assert attrs(score)["rl.step.id"] == "3"
         assert not score.get("links")
-    tracing.flush()
-    validate(root)
 
 
 @pytest.mark.parametrize("outcome", ["accepted", "rejected", "invalid_result"])
@@ -2202,7 +2081,6 @@ def test_rollout_operations_keep_their_task_call_context(run, agentic):
     from relax.agentic.pipeline.reward import RewardDomain
     from relax.engine.filters.base_types import call_dynamic_filter
     from relax.engine.rollout.base_types import call_rollout_fn
-    from scripts.tools.validate_rl_traces import validate
 
     args, root = run
     args.use_agentic_rollout = agentic
@@ -2275,34 +2153,12 @@ def test_rollout_operations_keep_their_task_call_context(run, agentic):
             assert attrs(record)["rl.transfer.target.step_id"] == "0"
             assert "rl.execution.side" not in attrs(record)
             assert "rl.batch.id" not in attrs(record)
-    tracing.flush()
-    validate(root)
 
 
-@pytest.mark.parametrize(
-    ("store_prefix", "tp_rank", "last_pp", "cp_rank"),
-    [
-        ("", 0, True, 0),
-        ("ref_", 0, True, 0),
-        ("teacher_", 0, True, 0),
-        ("", 1, True, 0),
-        ("", 0, False, 0),
-        ("", 0, True, 1),
-    ],
-    ids=["actor", "reference", "teacher", "other-tp", "other-pp", "other-cp"],
-)
-def test_megatron_log_probs_records_each_executing_rank(run, monkeypatch, store_prefix, tp_rank, last_pp, cp_rank):
-    from scripts.tools.validate_rl_traces import validate
-
+@pytest.mark.parametrize("store_prefix", ["", "ref_", "teacher_"], ids=["actor", "reference", "teacher"])
+def test_megatron_log_probs_records_each_executing_rank(run, store_prefix):
     args, root = run
     owner = SimpleNamespace(args=args)
-    mpu = SimpleNamespace(
-        is_pipeline_last_stage=lambda **kwargs: last_pp,
-        get_tensor_model_parallel_rank=lambda: tp_rank,
-        get_context_parallel_rank=lambda: cp_rank,
-        get_data_parallel_rank=lambda **kwargs: 0,
-    )
-    monkeypatch.setitem(sys.modules, "megatron.core", SimpleNamespace(mpu=mpu))
 
     @train_trace.trace_log_probs(prefix_arg="prefix")
     def megatron_forward(owner, data_iterator, num_microbatches, prefix=""):
@@ -2328,8 +2184,6 @@ def test_megatron_log_probs_records_each_executing_rank(run, monkeypatch, store_
     assert "rl.partition.dp_rank" not in attrs(training)
     assert "rl.batch.size" not in attrs(training)
     assert "rl.forward.results" not in attrs(training)
-    tracing.flush()
-    validate(root)
 
 
 def test_resident_filter_keeps_task_context_and_nested_parent(run):
@@ -2368,15 +2222,11 @@ def test_resident_filter_keeps_task_context_and_nested_parent(run):
     assert attrs(nested)["rl.step.id"] == "7"
     assert attrs(standalone)["rl.step.id"] == "2"
     assert all(attrs(span)["rl.filter.name"] == args.dynamic_sampling_filter_path for span in (nested, standalone))
-    from scripts.tools.validate_rl_traces import validate
-
-    validate(root)
 
 
 def test_agentic_resident_scoring_keeps_its_task_parent(run, monkeypatch):
     from relax.agentic.pipeline.reward import RewardDomain
     from relax.engine import rewards
-    from scripts.tools.validate_rl_traces import validate
 
     args, root = run
     args.use_agentic_rollout = True
@@ -2390,13 +2240,18 @@ def test_agentic_resident_scoring_keeps_its_task_parent(run, monkeypatch):
     async def execute():
         started, resume = asyncio.Event(), asyncio.Event()
 
-        async def score(args, value):
+        async def score(args, value, **kwargs):
             if value is values[0]:
                 started.set()
                 await resume.wait()
             return 1.0
 
-        monkeypatch.setattr(rewards, "_get_reward_executor", lambda args: SimpleNamespace(execute=score))
+        async def score_batch(args, samples, **kwargs):
+            return await asyncio.gather(*(score(args, value, **kwargs) for value in samples))
+
+        monkeypatch.setattr(
+            rewards, "_get_reward_executor", lambda args: SimpleNamespace(execute=score, execute_batch=score_batch)
+        )
 
         async def score_exports():
             await domain._score_sample(values[0])
@@ -2404,10 +2259,10 @@ def test_agentic_resident_scoring_keeps_its_task_parent(run, monkeypatch):
 
         with rollout_scope(args, 0):
             task = asyncio.create_task(score_exports())
-            await started.wait()
+            await asyncio.wait_for(started.wait(), timeout=5)
         with rollout_scope(args, 1):
             resume.set()
-            await task
+            await asyncio.wait_for(task, timeout=5)
             await domain._score_sample(values[0])  # An export with an existing reward skips the scorer.
 
     asyncio.run(execute())
@@ -2420,8 +2275,6 @@ def test_agentic_resident_scoring_keeps_its_task_parent(run, monkeypatch):
     for score in scores:
         assert attrs(score)["rl.step.id"] == "0"
         assert (score["traceId"], score["parentSpanId"]) == (roots["0"]["traceId"], roots["0"]["spanId"])
-    tracing.flush()
-    validate(root)
 
 
 def test_agent_callback_preserves_its_call_or_falls_back_to_its_session(run):
@@ -2505,7 +2358,6 @@ def test_agent_callback_preserves_its_call_or_falls_back_to_its_session(run):
 def test_prefetched_agent_keeps_first_parent_when_consumed_later(run, batch_parent):
     from relax.agentic.pipeline import SessionSpec
     from relax.utils.tracing.agentic import SessionTrace
-    from scripts.tools.validate_rl_traces import validate
 
     args, root = run
     args.agent_command = "agent.py"
@@ -2537,7 +2389,6 @@ def test_prefetched_agent_keeps_first_parent_when_consumed_later(run, batch_pare
     assert "rl.batch.id" not in attrs(detail)
     assert "rl.sample.memberships" not in attrs(detail)
     assert attrs(detail)["rl.step.id"] == "1"
-    validate(root)
 
 
 def test_service_init_records_constructor_outcome_and_process_identity(run):

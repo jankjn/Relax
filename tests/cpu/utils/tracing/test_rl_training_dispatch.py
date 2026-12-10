@@ -12,15 +12,14 @@ import pytest
 
 from relax.utils.tracing import (
     initialize_run,
-    run_id,
-    set_process_attribute,
     set_process_role,
     stages,
     trace_iteration,
 )
 from relax.utils.tracing import train as train
+from relax.utils.tracing._runtime import run_id, set_process_attribute
 from relax.utils.tracing.train import trace_log_probs
-from scripts.tools.validate_rl_traces import attributes, validate
+from tests.cpu.utils.tracing._otlp import attributes
 
 
 class _CPUWorker:
@@ -132,6 +131,7 @@ def test_ray_dispatch_exports_one_child_per_worker_process(tmp_path, monkeypatch
                 assert time.monotonic() < deadline, "The caller or worker spans did not reach disk"
                 time.sleep(0.02)
             (parent,) = parents
+            assert "rl.parallel.global.world_size" not in attributes(parent["attributes"])
             assert attributes(parent["attributes"])["rl.process.role"] == "actor_service"
             assert attributes(parent["attributes"])["rl.process.group"] == "actor"
             assert {attributes(s["attributes"])["rl.process.role"] for s, _ in rows if s is not parent} == {
@@ -141,6 +141,11 @@ def test_ray_dispatch_exports_one_child_per_worker_process(tmp_path, monkeypatch
             workers = {s["spanId"]: (s, r) for s, r in rows if s["name"] == "rl.actor.train_rank"}
             assert len(workers) == 2
             assert {int(attributes(s["attributes"])["rl.parallel.global.rank"]) for s, _ in workers.values()} == {0, 1}
+            assert all(
+                int(attributes(s["attributes"])["rl.parallel.global.world_size"]) == 2 for s, _ in workers.values()
+            )
+            assert all(attributes(s["attributes"])["rl.run.id"] == run_id() for s, _ in rows)
+            assert all(int(s["endTimeUnixNano"]) >= int(s["startTimeUnixNano"]) for s, _ in rows)
             assert {int(r["process.pid"]) for _, r in workers.values()} == set(pids)
             assert all(
                 (s["traceId"], s["parentSpanId"]) == (parent["traceId"], parent["spanId"]) for s, _ in workers.values()
@@ -162,6 +167,11 @@ def test_ray_dispatch_exports_one_child_per_worker_process(tmp_path, monkeypatch
             for s, r in operations:
                 rank_span, rank_res = workers[s["parentSpanId"]]
                 assert s["traceId"] == rank_span["traceId"] and r["process.pid"] == rank_res["process.pid"]
+                assert r["host.name"] == rank_res["host.name"]
+                assert (
+                    attributes(s["attributes"])["rl.parallel.global.rank"]
+                    == attributes(rank_span["attributes"])["rl.parallel.global.rank"]
+                )
                 assert "rl.timing.ranks" not in attributes(s["attributes"])
             if step == 3:
                 failed = [s["name"] for s, _ in rows if s.get("status", {}).get("code") == 2]
@@ -171,6 +181,6 @@ def test_ray_dispatch_exports_one_child_per_worker_process(tmp_path, monkeypatch
                 assert "failed on rank 1" in failed_stage["status"]["message"]
                 assert sorted(failed) == ["rl.actor.train", "rl.actor.train_rank", "rl.actor.train_step"]
             else:
-                validate(root, min_train_steps=step + 1)
+                assert all(s.get("status", {}).get("code", 0) == 0 for s, _ in rows)
     finally:
         ray.shutdown()

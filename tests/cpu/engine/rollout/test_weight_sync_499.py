@@ -531,7 +531,7 @@ async def test_standard_generation_retry_preserves_parent_and_routing(monkeypatc
     monkeypatch.setattr(sdk_tracing, "_TRACER_PID", None)
     monkeypatch.delenv("OTEL_SDK_DISABLED", raising=False)
     args = _router_args(fully_async=True)
-    parent = tracing.Stage("rl.rollout.sample")
+    parent = tracing.stage("rl.rollout.sample")
     calls = []
 
     async def post(url, payload, headers=None, **kwargs):
@@ -547,7 +547,7 @@ async def test_standard_generation_retry_preserves_parent_and_routing(monkeypatc
     monkeypatch.setattr(sglang_rollout, "post", post)
     monkeypatch.setattr(sglang_rollout.asyncio, "wait_for", timeout)
     try:
-        with tracing.inference_context(parent):
+        with parent as span:
             assert await _post_generation(
                 args,
                 SimpleNamespace(abort_event=asyncio.Event()),
@@ -556,10 +556,11 @@ async def test_standard_generation_retry_preserves_parent_and_routing(monkeypatc
                 {"X-SMG-Routing-Key": "group"},
                 False,
             ) == {"ok": True}
-        assert tracing.inference_headers() is None
+        assert tracing.inject_context() == {}
         assert len(calls) == 2 and calls[0] == calls[1]
-        context = parent.context()
+        context = span.context()
         assert calls[0]["traceparent"] == f"00-{context['trace_id']}-{context['span_id']}-{context['trace_flags']:02x}"
         assert calls[0]["X-SMG-Routing-Key"] == "group"
     finally:
-        parent.end()
+        if sdk_tracing._TRACER_PROVIDER is not None:
+            sdk_tracing._TRACER_PROVIDER.shutdown()
