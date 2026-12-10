@@ -25,7 +25,8 @@ class MissingLens(importlib.abc.MetaPathFinder):
             raise ModuleNotFoundError("No module named 'rl_lens'", name=fullname)
 
 sys.meta_path.insert(0, MissingLens())
-os.environ.update(RL_LENS_ENABLED="true", RL_LENS_RUN_ID="existing", OTEL_SERVICE_NAME="native")
+os.environ.update(RL_LENS_ENABLED="true", RL_LENS_RUN_ID="existing", OTEL_SERVICE_NAME="native",
+                  NEMO_LENS_ENABLED="1", MEGATRON_OTEL_ENABLED="1")
 before = dict(os.environ)
 import relax.utils.tracing as tracing
 from relax.utils.tracing import advantage, agentic, decorators, rollout, service, train
@@ -34,13 +35,13 @@ assert not tracing.enabled()
 tracing.initialize_run(object())
 tracing.record_job_setup(object())
 tracing.set_process_role("actor", group="actor")
-tracing.set_process_attribute("key", "value")
 tracing.flush()
 assert os.environ == before
-assert tracing.run_id() == ""
 assert tracing.current_headers() == {}
-assert tracing.process_role() == "framework" and tracing.process_group() is None
-assert tracing.get_runtime_envs() == {key: value for key, value in before.items() if key.startswith("OTEL_")}
+assert tracing.process_attributes() == {}
+assert tracing.get_runtime_envs() == {
+    key: value for key, value in before.items() if key.startswith(("OTEL_", "NEMO_LENS_"))
+}
 headers = {"traceparent": "incoming", "X-Routing-Key": "session"}
 assert tracing.inject_context(headers) is headers
 assert tracing.inject_context() == {}
@@ -106,7 +107,7 @@ session.record_exports(object(), 0)
 session.finish(False, error=RuntimeError(), observation=object())
 assert session.inject_context(headers) is headers
 assert session.inject_context() == {}
-assert session.headers() == {} and session.failure is None
+assert session.failure is None
 
 assert not any(name == "rl_lens" or name.startswith("rl_lens.") for name in sys.modules)
 assert not any(name.startswith("relax.utils.tracing._") for name in sys.modules)

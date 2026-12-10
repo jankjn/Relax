@@ -24,11 +24,8 @@ if _SDK_AVAILABLE:
         initialize_run,
         inject_context,
         iteration_context,
-        process_group,
-        process_role,
+        process_attributes,
         record_job_setup,
-        run_id,
-        set_process_attribute,
         set_process_role,
         stage,
         stages,
@@ -44,11 +41,8 @@ else:
         initialize_run,
         inject_context,
         iteration_context,
-        process_group,
-        process_role,
+        process_attributes,
         record_job_setup,
-        run_id,
-        set_process_attribute,
         set_process_role,
         stage,
         stages,
@@ -61,7 +55,6 @@ __all__ = [
     # Run initialization and worker configuration.
     "enabled",
     "initialize_run",
-    "run_id",
     "get_runtime_envs",
     "record_job_setup",
     # Span creation through context managers and decorators.
@@ -75,9 +68,7 @@ __all__ = [
     "inject_context",
     # Process identity and shared span attributes.
     "set_process_role",
-    "process_role",
-    "process_group",
-    "set_process_attribute",
+    "process_attributes",
     # Export completed spans before shutdown.
     "flush",
 ]

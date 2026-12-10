@@ -10,7 +10,6 @@ as these Relax spans.
 
 import atexit
 import os
-import uuid
 from argparse import Namespace
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
@@ -28,7 +27,7 @@ def initialize(args: Namespace) -> None:
     global _handle
     if _handle is not None:
         return
-    if os.environ.get("MEGATRON_OTEL_ENABLED", "0").lower() not in ("1", "true", "yes"):
+    if os.environ.get("NEMO_LENS_ENABLED", "0").strip().lower() not in ("1", "true", "yes", "on"):
         return
 
     from megatron.core.telemetry.span_groups import MegatronSpanGroup
@@ -37,28 +36,19 @@ def initialize(args: Namespace) -> None:
 
     from relax.utils import tracing
 
-    config = NemoLensConfig.from_env(
-        prefix="MEGATRON_OTEL", fallback_prefix="NEMO_LENS", span_group_cls=MegatronSpanGroup
-    )
+    config = NemoLensConfig.from_env(span_group_cls=MegatronSpanGroup)
     if not config.run_id:
         raise ValueError("Set NEMO_LENS_RUN_ID to one shared run ID before submitting the Ray job.")
-    config.service_name = os.environ.get("OTEL_SERVICE_NAME", "relax-megatron-smoke")
-    run_uuid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"relax/megatron-otel/{config.run_id}"))
+    config.service_name = os.environ.get("OTEL_SERVICE_NAME", "relax-megatron")
     resource = {
         "relax.run.id": config.run_id,
-        "nemo.lens.job_uuid": run_uuid,
-        "nemo.lens.run_uuid": run_uuid,
         "dl.tensor_parallel.size": args.tensor_model_parallel_size,
         "dl.pipeline_parallel.size": args.pipeline_model_parallel_size,
         "dl.context_parallel.size": args.context_parallel_size,
         "dl.expert_parallel.size": args.expert_model_parallel_size,
     }
     if tracing.enabled():
-        resource["rl.run.id"] = tracing.run_id()
-        resource["rl.process.role"] = tracing.process_role()
-        group = tracing.process_group()
-        if group is not None:
-            resource["rl.process.group"] = group
+        resource.update(tracing.process_attributes())
     _handle = setup_telemetry(
         config,
         rank=args.rank,
@@ -99,31 +89,12 @@ def span(group: str, name: str, **attributes: Any) -> Any:
     return managed_span(group, name, tracer=_handle.tracer, **attributes)
 
 
-def flush() -> None:
-    """Export completed step spans before a short Ray job kills its workers."""
-    if _handle is None or not _handle.is_exporting:
-        return
-    from opentelemetry import trace
-
-    provider = trace.get_tracer_provider()
-    if hasattr(provider, "force_flush"):
-        try:
-            if not provider.force_flush(timeout_millis=5000):
-                logger.warning("Megatron OTel trace flush timed out")
-        except Exception:
-            logger.exception("Megatron OTel trace flush failed")
-
-
 @contextmanager
 def observe_step(rollout_id: int, step_id: int, role: str) -> Iterator[Any]:
-    """Parent native spans to a Relax update and flush on success or
-    failure."""
-    try:
-        with span(
-            "step",
-            "relax.train.step",
-            **{"relax.rollout_id": rollout_id, "relax.step_id": step_id, "relax.role": role},
-        ) as current:
-            yield current
-    finally:
-        flush()
+    """Parent native spans to a Relax update."""
+    with span(
+        "step",
+        "relax.train.step",
+        **{"relax.rollout_id": rollout_id, "relax.step_id": step_id, "relax.role": role},
+    ) as current:
+        yield current

@@ -13,19 +13,22 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from rl_lens import RLTracer, TraceConfig, get_runtime_envs
+from rl_lens import RLTracer, TraceConfig
 from rl_lens import tracing as sdk_tracing
 
 from relax.utils.tracing import _runtime as tracing
+from relax.utils.tracing import get_runtime_envs
 from relax.utils.types import Sample
 
 
 @pytest.fixture(autouse=True)
 def process_environment(monkeypatch, tmp_path):
     monkeypatch.delenv("RUN_NAME", raising=False)
-    monkeypatch.delenv("RELAX_OTEL_ENABLED", raising=False)
+    monkeypatch.delenv("RELAX_TRACING_ENABLED", raising=False)
+    monkeypatch.delenv("RELAX_TRACING_ENDPOINT", raising=False)
+    monkeypatch.delenv("RELAX_TRACING_BACKENDS", raising=False)
     for name in list(os.environ):
-        if name.startswith(("RL_LENS_", "OTEL_")):
+        if name.startswith(("RL_LENS_", "OTEL_", "MEGATRON_OTEL_", "NEMO_LENS_")):
             monkeypatch.delenv(name)
     monkeypatch.setenv("TMPDIR", str(tmp_path))
     monkeypatch.setattr(tracing.tempfile, "gettempdir", lambda: str(tmp_path))
@@ -81,7 +84,7 @@ def test_initialize_run_sets_configuration_without_initializing_provider(tmp_pat
 )
 def test_initialize_run_bridges_relax_enabled(monkeypatch, relax_enabled, sdk_enabled, expected):
     if relax_enabled is not None:
-        monkeypatch.setenv("RELAX_OTEL_ENABLED", relax_enabled)
+        monkeypatch.setenv("RELAX_TRACING_ENABLED", relax_enabled)
     if sdk_enabled is not None:
         monkeypatch.setenv("RL_LENS_ENABLED", sdk_enabled)
 
@@ -101,6 +104,81 @@ def test_initialize_run_prefers_run_name(monkeypatch):
     assert not hasattr(args, "rl_trace_run_id")
     assert os.environ["RL_LENS_RUN_ID"] == "training-qwen-001"
     assert get_runtime_envs()["RL_LENS_RUN_ID"] == "training-qwen-001"
+
+
+@pytest.mark.parametrize("relax_endpoint", [None, "http://collector:4318/v1/traces"])
+def test_initialize_run_configures_all_tracing_backends(monkeypatch, relax_endpoint):
+    monkeypatch.setenv("RELAX_TRACING_ENABLED", "true")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", "http://fallback:4318/v1/traces")
+    monkeypatch.setenv("RL_LENS_EXPORTER", "file")
+    monkeypatch.setenv("MEGATRON_OTEL_ENABLED", "0")
+    if relax_endpoint:
+        monkeypatch.setenv("RELAX_TRACING_ENDPOINT", relax_endpoint)
+    args = Namespace(sglang_enable_trace=None)
+
+    tracing.initialize_run(args)
+
+    env = get_runtime_envs()
+    endpoint = relax_endpoint or "http://fallback:4318/v1/traces"
+    assert env["RL_LENS_ENABLED"] == "true"
+    assert env["RL_LENS_EXPORTER"] == "otlp"
+    assert env["OTEL_EXPORTER_OTLP_TRACES_PROTOCOL"] == "http/protobuf"
+    assert env["OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"] == endpoint
+    assert args.sglang_enable_trace is True
+    assert args.sglang_otlp_traces_endpoint == endpoint
+    assert args.custom_megatron_init_path == "relax.backends.megatron.telemetry.initialize"
+    assert {key: value for key, value in env.items() if key.startswith("NEMO_LENS_")} == {
+        "NEMO_LENS_ENABLED": "1",
+        "NEMO_LENS_EXPORTER": "otlp",
+        "NEMO_LENS_SPAN_GROUPS": "per_step,microbatch",
+        "NEMO_LENS_EXPORT_STRATEGY": "all_ranks",
+        "NEMO_LENS_METRICS_ENABLED": "0",
+        "NEMO_LENS_LOGS_ENABLED": "0",
+        "NEMO_LENS_RUN_ID": env["RL_LENS_RUN_ID"],
+    }
+    assert "MEGATRON_OTEL_ENABLED" not in env
+    assert sdk_tracing._TRACER_PROVIDER is None
+
+
+def test_initialize_run_backend_selection_overrides_disabled_switches(monkeypatch):
+    monkeypatch.setenv("RELAX_TRACING_ENABLED", "true")
+    monkeypatch.setenv("RELAX_TRACING_ENDPOINT", "http://collector:4318/v1/traces")
+    monkeypatch.setenv("NEMO_LENS_ENABLED", "0")
+    args = Namespace(
+        sglang_enable_trace=False,
+        sglang_otlp_traces_endpoint="original",
+        custom_megatron_init_path="custom.initialize",
+    )
+
+    tracing.initialize_run(args)
+
+    assert tracing.enabled()
+    assert args.sglang_enable_trace is True
+    assert args.sglang_otlp_traces_endpoint == "http://collector:4318/v1/traces"
+    assert args.custom_megatron_init_path == "relax.backends.megatron.telemetry.initialize"
+    assert get_runtime_envs()["NEMO_LENS_ENABLED"] == "1"
+    assert get_runtime_envs()["NEMO_LENS_EXPORTER"] == "otlp"
+
+
+@pytest.mark.parametrize(
+    ("backends", "configure_sglang", "configure_megatron"),
+    [("sglang", True, False), (" megatron ", False, True), ("", True, True)],
+)
+def test_initialize_run_only_configures_selected_backends(monkeypatch, backends, configure_sglang, configure_megatron):
+    monkeypatch.setenv("RELAX_TRACING_ENABLED", "true")
+    monkeypatch.setenv("RELAX_TRACING_BACKENDS", backends)
+    monkeypatch.setenv("NEMO_LENS_ENABLED", "1")
+    monkeypatch.setenv("RELAX_TRACING_ENDPOINT", "http://collector:4318/v1/traces")
+    args = Namespace(sglang_enable_trace=True, sglang_otlp_traces_endpoint="original")
+
+    tracing.initialize_run(args)
+
+    assert tracing.enabled()
+    assert args.sglang_enable_trace is True
+    assert args.sglang_otlp_traces_endpoint == ("http://collector:4318/v1/traces" if configure_sglang else "original")
+    assert get_runtime_envs()["NEMO_LENS_ENABLED"] == "1"
+    assert ("NEMO_LENS_EXPORTER" in get_runtime_envs()) is configure_megatron
+    assert hasattr(args, "custom_megatron_init_path") is configure_megatron
 
 
 @pytest.mark.parametrize("active", [False, True])

@@ -145,9 +145,6 @@ class SessionTrace:
         if input_payload.get("messages") is not None:
             self.sample_span.data("rl.sample.input", input_payload["messages"])
 
-    def headers(self) -> dict[str, str]:
-        return self.agent_span.headers() if self.agent_span is not None else {}
-
     def inject_context(
         self, headers: dict[str, str] | None = None, provided: dict[str, str] | None = None
     ) -> dict[str, str]:

@@ -23,9 +23,10 @@ from rl_lens import RLTracer, Stage, TraceConfig, iteration_context
 from rl_lens import current_headers as current_headers
 from rl_lens import current_stage as current_stage
 from rl_lens import flush as flush
-from rl_lens import get_runtime_envs as get_runtime_envs
+from rl_lens import get_runtime_envs as sdk_get_runtime_envs
 from rl_lens import initialize_run as sdk_initialize_run
 from rl_lens import iteration_attributes as iteration_attributes
+from rl_lens import process_attributes as sdk_process_attributes
 from rl_lens import process_group as process_group
 from rl_lens import process_role as process_role
 from rl_lens import set_process_attribute as set_process_attribute
@@ -59,10 +60,34 @@ def enabled() -> bool:
 
 
 def initialize_run(args: Namespace) -> None:
-    """Use the launch name or the Agentic timestamp/random ID format."""
-    if Envs.RELAX_OTEL_ENABLED:
-        os.environ["RL_LENS_ENABLED"] = "true"
+    """Initialize the shared run identity and optional backend tracing."""
     run_id = os.environ.get("RUN_NAME") or f"{time.strftime('run_%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:12]}"
+    if Envs.RELAX_TRACING_ENABLED:
+        os.environ.update(
+            RL_LENS_ENABLED="true",
+            RL_LENS_EXPORTER="otlp",
+        )
+        endpoint = Envs.RELAX_TRACING_ENDPOINT or os.environ.get("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT")
+        if endpoint:
+            os.environ.update(
+                OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=endpoint,
+                OTEL_EXPORTER_OTLP_TRACES_PROTOCOL="http/protobuf",
+            )
+        backends = {name.strip().lower() for name in Envs.RELAX_TRACING_BACKENDS.split(",") if name.strip()}
+        if "sglang" in backends:
+            args.sglang_enable_trace = True
+            args.sglang_otlp_traces_endpoint = endpoint
+        if "megatron" in backends:
+            os.environ.update(
+                NEMO_LENS_ENABLED="1",
+                NEMO_LENS_EXPORTER="otlp",
+                NEMO_LENS_SPAN_GROUPS="per_step,microbatch",
+                NEMO_LENS_EXPORT_STRATEGY="all_ranks",
+                NEMO_LENS_METRICS_ENABLED="0",
+                NEMO_LENS_LOGS_ENABLED="0",
+                NEMO_LENS_RUN_ID=run_id,
+            )
+            args.custom_megatron_init_path = "relax.backends.megatron.telemetry.initialize"
     file_dir = os.environ.get("OTEL_EXPORTER_FILE_DIR")
     args.rl_trace_dir = str(
         Path(file_dir).expanduser() if file_dir else Path(tempfile.gettempdir()) / "rl-lens-traces"
@@ -76,6 +101,14 @@ def initialize_run(args: Namespace) -> None:
         logger.info("RL tracing run: %s, exporter: %s", run_id, os.environ["RL_LENS_EXPORTER"])
 
 
+def get_runtime_envs() -> dict[str, str]:
+    """Forward SDK configuration and native Megatron telemetry to workers."""
+    return {
+        **sdk_get_runtime_envs(),
+        **{key: value for key, value in os.environ.items() if key.startswith("NEMO_LENS_")},
+    }
+
+
 def record_job_setup(args: Namespace) -> None:
     """Record selected configuration values after service preparation."""
     with stage("relax.job.setup", level=1) as span:
@@ -85,6 +118,12 @@ def record_job_setup(args: Namespace) -> None:
 
 def run_id() -> str:
     return os.environ.get("RL_LENS_RUN_ID", "")
+
+
+def process_attributes() -> dict[str, Any]:
+    """Return the run identity and all SDK process defaults for native
+    telemetry."""
+    return {"rl.run.id": run_id(), **sdk_process_attributes()}
 
 
 def model_name(args: Namespace, role: str = "actor") -> str | None:

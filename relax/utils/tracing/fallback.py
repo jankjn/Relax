@@ -85,7 +85,7 @@ def run_id() -> str:
 
 def get_runtime_envs() -> dict[str, str]:
     # Native engine telemetry still uses standard OTel configuration without RL Lens.
-    return {name: value for name, value in os.environ.items() if name.startswith("OTEL_")}
+    return {name: value for name, value in os.environ.items() if name.startswith(("OTEL_", "NEMO_LENS_"))}
 
 
 def stage(name: str, **options: Any) -> _Span:
@@ -105,6 +105,7 @@ def process_role() -> str:
 initialize_run = record_job_setup = flush = _noop
 set_process_role = set_process_attribute = process_group = _noop
 current_headers = _attributes
+process_attributes = _attributes
 iteration_context = _context
 trace_iteration = _identity
 traced = _decorator
@@ -124,7 +125,6 @@ class SessionTrace:
 
     start = record_config = record_step = record_execution_end = _noop
     record_failure = record_states = record_exports = finish = _noop
-    headers = _attributes
 
     def inject_context(
         self, headers: dict[str, str] | None = None, provided: dict[str, str] | None = None

@@ -2457,7 +2457,7 @@ def test_agent_callback_preserves_its_call_or_falls_back_to_its_session(run):
         agent = SessionTrace(args, group=session.group, spec=SessionSpec(session_id=sid, trace_headers=origin))
         agent.start()
         agent.record_config(input_payload={}, sampling_params=session.session_sampling_params)
-        launch = agent.headers()
+        launch = agent.inject_context()
         with tracer.start_as_current_span("llm.call", context=propagator.extract(launch)) as app:
             callback = {}
             propagator.inject(callback)
@@ -2605,7 +2605,6 @@ def test_native_megatron_step_inherits_rank_local_training_window(run, monkeypat
     # Exercise the production hook with a real independent SDK provider, without installing Megatron/Lens.
     monkeypatch.setattr(telemetry, "_handle", SimpleNamespace(is_exporting=True))
     monkeypatch.setattr(telemetry, "span", lambda group, name, **attrs: tracer.start_as_current_span(name))
-    monkeypatch.setattr(telemetry, "flush", lambda: None)
     previous = trace.get_current_span()
 
     @train_trace.trace_log_probs(prefix_arg="store_prefix")
@@ -2662,17 +2661,19 @@ def test_native_megatron_step_inherits_rank_local_training_window(run, monkeypat
 
 
 @pytest.mark.parametrize("relax_enabled", [True, False])
-def test_native_megatron_resource_preserves_lens_identity(run, monkeypatch, relax_enabled):
+def test_native_megatron_resource_records_parallel_topology(run, monkeypatch, relax_enabled):
     from relax.backends.megatron import telemetry
 
     args, _ = run
     args.rank, args.world_size = 3, 4
     args.tensor_model_parallel_size = args.pipeline_model_parallel_size = 1
     args.context_parallel_size = args.expert_model_parallel_size = 1
-    monkeypatch.setenv("MEGATRON_OTEL_ENABLED", "1")
-    monkeypatch.setenv("RL_LENS_ENABLED", str(int(relax_enabled)))
-    monkeypatch.setattr(sdk_tracing, "_PROCESS_ROLE", None)
+    monkeypatch.setenv("NEMO_LENS_ENABLED", "1")
+    monkeypatch.setenv("RL_LENS_ENABLED", str(relax_enabled).lower())
     tracing.set_process_role("actor_rank", group="actor")
+    tracing.set_process_attribute("rl.parallel.global.rank", 3)
+    tracing.set_process_attribute("rl.parallel.global.world_size", 4)
+    tracing.set_process_attribute("rl.backend.name", "megatron")
     captured = {}
     lens_config = SimpleNamespace(run_id="explicit-lens-id", exporter="console", span_groups="step")
 
@@ -2694,14 +2695,19 @@ def test_native_megatron_resource_preserves_lens_identity(run, monkeypatch, rela
 
     resource = captured["resource_attributes"]
     assert (captured["rank"], captured["world_size"]) == (3, 4)
-    assert resource["relax.run.id"] == "explicit-lens-id"
-    assert ("rl.run.id" in resource) is relax_enabled
-    assert ("rl.process.role" in resource) is relax_enabled
-    assert ("rl.process.group" in resource) is relax_enabled
+    expected = {
+        "relax.run.id": "explicit-lens-id",
+        "dl.tensor_parallel.size": 1,
+        "dl.pipeline_parallel.size": 1,
+        "dl.context_parallel.size": 1,
+        "dl.expert_parallel.size": 1,
+    }
     if relax_enabled:
-        assert resource["rl.run.id"] == tracing.run_id()
-        assert resource["rl.process.role"] == "actor_rank"
-        assert resource["rl.process.group"] == "actor"
+        expected.update({"rl.run.id": tracing.run_id(), "rl.process.role": "actor_rank", "rl.process.group": "actor"})
+        expected.update(
+            {"rl.parallel.global.rank": 3, "rl.parallel.global.world_size": 4, "rl.backend.name": "megatron"}
+        )
+    assert resource == expected
 
 
 def test_installed_sdk_and_relax_share_context_and_implicit_parentage(run):
@@ -2734,7 +2740,7 @@ def test_native_megatron_levels_are_defaults_on_the_exporting_provider(run, monk
     args.rank, args.world_size = 0, 1
     args.tensor_model_parallel_size = args.pipeline_model_parallel_size = 1
     args.context_parallel_size = args.expert_model_parallel_size = 1
-    monkeypatch.setenv("MEGATRON_OTEL_ENABLED", "1")
+    monkeypatch.setenv("NEMO_LENS_ENABLED", "1")
     monkeypatch.setattr(telemetry, "_handle", None)
     monkeypatch.setattr(telemetry, "atexit", SimpleNamespace(register=lambda callback: None))
     provider = TracerProvider(shutdown_on_exit=False)
